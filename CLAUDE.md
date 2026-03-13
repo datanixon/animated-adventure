@@ -11,16 +11,17 @@ Browser-based dungeon management sim inspired by Dungeon Keeper, built with Phas
 - **DungeonGrid is the source of truth** for map state — all room/trap placement goes through it
 - **Game loop**: systems update each frame via `GameScene.update(time, delta)`
 - **Data-driven design**: room types, creature stats, wave configs live in `/src/data/` as JSON — don't hardcode game balance values
+- **CombatSystem uses `setSystems()`** to receive references to CreatureManager and HeroRaidSystem after construction (avoids circular dependency in constructors)
 
 ## Core Game Loop
 
-1. Player digs tiles to carve out dungeon space (click/drag on grid)
-2. Player places rooms (treasury, lair, hatchery, library, etc.)
-3. Creatures are attracted based on available rooms
-4. Creatures have needs (food, sleep, pay) managed by CreatureManager
-5. Periodic hero raids test the dungeon's defenses
+1. Player digs tiles to carve out dungeon space (click on grid)
+2. Player places rooms via the right-side room panel (click room button → click tile)
+3. Creatures are attracted based on available rooms (spawn timer triggers on room placement)
+4. Creatures have needs (hunger, tiredness, happiness) managed by CreatureManager's AI state machine
+5. Periodic hero raids test the dungeon's defenses (first at 3 min, then every 2-4 min)
 6. Gold is earned from mining and spent on rooms/traps
-7. Win/lose conditions per level (or sandbox mode)
+7. Dungeon heart has HP — heroes that reach it deal damage. Heart HP 0 = game over
 
 ## Commands
 
@@ -45,24 +46,41 @@ Browser-based dungeon management sim inspired by Dungeon Keeper, built with Phas
 
 - Use Phaser.Scene lifecycle methods correctly: `init()` for data passing, `preload()` for assets, `create()` for setup, `update()` for game loop
 - UIScene runs as a parallel scene overlaying GameScene — use `scene.launch()` not `scene.start()`
-- Tilemaps: use Phaser's built-in Tilemap system for the dungeon grid — don't roll a custom renderer. Currently using image sprites as a placeholder until tilesets are created.
+- Tilemaps: currently using image sprites with tinting for room types. Placeholder until real tilesets exist.
 - Input: centralize input handling in GameScene, dispatch events to systems — don't scatter input listeners across systems
 - Camera: GameScene has a scrollable/zoomable camera for the dungeon, UIScene camera is fixed
+- Room placement mode: UIScene emits `PLACEMENT_MODE` event, GameScene enters placement mode showing highlight overlay
 
 ## Game Systems Reference
 
-- **DungeonGrid** (`src/systems/DungeonGrid.ts`): 2D array of tile states (EARTH, DUG, ROOM, REINFORCED, DUNGEON_HEART). Source of truth for all spatial queries. Stored as flat array indexed by `col + row * width` for O(1) lookup. Provides: `getTile(coord)`, `dig(coord)`, `placeRoom(coord, roomType)`, `getNeighbors(coord)`, `reinforce(coord)`, `placeTrap(coord, trapType)`.
-- **RoomManager** (`src/systems/RoomManager.ts`): Validates room placement against cost and tile state, tracks active rooms, loads room definitions from JSON.
-- **CreatureManager** (`src/systems/CreatureManager.ts`): Spawns creatures based on room availability, runs simple AI state machine (IDLE → WORKING → EATING → SLEEPING → FIGHTING), tracks needs (hunger, tiredness, pay).
+- **DungeonGrid** (`src/systems/DungeonGrid.ts`): 2D array of tile states (EARTH, DUG, ROOM, REINFORCED, DUNGEON_HEART). Source of truth for all spatial queries. Stored as flat array indexed by `col + row * width` for O(1) lookup. Provides: `getTile(coord)`, `dig(coord)`, `placeRoom(coord, roomType)`, `removeRoom(coord)`, `getNeighbors(coord)`, `findTilesWithRoom(roomType)`, `findWalkableTiles()`, `pathfind(start, end)`.
+- **RoomManager** (`src/systems/RoomManager.ts`): Validates room placement against cost and tile state with multi-tile footprint support (`minSize` from room definitions). Tracks active rooms. Supports `sellRoom()` for 50% gold refund. Loads room definitions from JSON.
+- **CreatureManager** (`src/systems/CreatureManager.ts`): Full AI state machine: IDLE → WANDERING → WORKING → EATING → SLEEPING → FIGHTING → FLEEING → DEAD. Needs system (hunger, tiredness, happiness). Payday timer every 60s. Spawn timers triggered by room placement. XP/leveling system. Movement along A* paths with speed-based interpolation.
 - **ResourceManager** (`src/systems/ResourceManager.ts`): Tracks gold and mana. Provides `earn(type, amount, source)` and `spend(type, amount, purpose)` with event emission for UI updates.
-- **CombatSystem** (`src/systems/CombatSystem.ts`): Resolves creature vs hero fights using stat comparison + randomness (0.8-1.2 multiplier). Emits results for UI/sound.
-- **HeroRaidSystem** (`src/systems/HeroRaidSystem.ts`): Spawns hero waves on a timer based on wave definitions in JSON. Heroes pathfind to dungeon heart. Escalating difficulty via `difficultyMultiplier`.
+- **CombatSystem** (`src/systems/CombatSystem.ts`): Auto-detects creatures and heroes within range every 500ms. Creates 1v1 combat pairings. Resolves combat rounds on a timer using damage formula: `attack * (1 - defense/(defense+50)) + random(-2, +2)`. Awards XP on kills. Guard room creatures have extended engagement range.
+- **HeroRaidSystem** (`src/systems/HeroRaidSystem.ts`): Spawns hero waves on a timer (first at 3 min, then every 2-4 min). 30-second warning before each raid. Heroes pathfind to dungeon heart; dig through earth tiles (3s/tile) if path is blocked. Dungeon heart has HP (100). Waves scale by 15%/wave beyond defined waves. Every 5th wave includes a 3x-stats hero leader. Emits game:lost on heart destruction.
+
+## Creature AI State Machine
+
+States: IDLE → WANDERING → WORKING → EATING → SLEEPING → FIGHTING → FLEEING → DEAD
+
+- **IDLE**: Wait 2-3 seconds, check needs, then try to find work or wander
+- **WANDERING**: Pick random walkable tile within 5 tiles, pathfind to it, go IDLE on arrival
+- **WORKING**: At assigned room tile, periodically check needs (every 3s). Training rooms award XP
+- **EATING**: Pathfind to nearest hatchery, eat for 2s, reset hunger, go IDLE
+- **SLEEPING**: Pathfind to nearest lair, sleep for 4s, reset tiredness, go IDLE
+- **FIGHTING**: Engaged by CombatSystem, waits for combat resolution
+- **FLEEING**: Health < 25%, pathfind toward dungeon heart. Goes IDLE/SLEEPING on arrival
+- **DEAD**: Removed from active creatures list next frame
+
+Needs: hunger +1/s, tiredness +0.5/s. Thresholds at 60. Happiness drops without lair, when unpaid, during combat. At 0 happiness creature leaves.
 
 ## Pathfinding
 
 - A* implementation in `/src/utils/pathfinding.ts` — pure function: `findPath(grid, gridWidth, gridHeight, start, end) → GridCoord[]`
 - Only traverses DUG, ROOM, and DUNGEON_HEART tiles
 - Grid utilities in `/src/utils/gridUtils.ts`: coordinate conversion, bounds checking, neighbor calculation
+- DungeonGrid provides convenience `pathfind(start, end)` method
 - TODO: Cache paths when grid hasn't changed — invalidate cache on dig/build events
 
 ## State Management
@@ -73,6 +91,7 @@ Browser-based dungeon management sim inspired by Dungeon Keeper, built with Phas
 - Event constants defined in `src/types/index.ts` as `EVENTS` object
 - UI subscribes to events from systems — never polls
 - Event bus is shared via `scene.registry` between GameScene and UIScene
+- Systems also shared via registry: `resourceManager`, `dungeonGrid`, `roomManager`, `creatureManager`, `heroRaidSystem`
 
 ## Performance Rules
 
@@ -80,10 +99,12 @@ Browser-based dungeon management sim inspired by Dungeon Keeper, built with Phas
 - Use object pools for creatures, heroes, projectiles (Phaser.GameObjects.Group)
 - Grid operations are O(1) lookup — the grid is a flat array indexed by `col + row * width`
 - Profile before optimizing — don't prematurely optimize
+- `findTilesWithRoom()` and `findWalkableTiles()` do full grid scans — fine for 50x50 but would need caching at larger sizes
 
 ## Asset Pipeline
 
 - Placeholder art: using colored rectangles and circles generated in `BootScene.create()` until real art exists
+- Room tiles use base `tile-room` texture with per-room-type color tinting
 - All asset keys are defined as constants in `src/data/assetKeys.ts`
 - Tilesets: 32x32 pixel tiles (standard for this type of game) — defined in `src/utils/gridUtils.ts` as `TILE_SIZE`
 - Load all assets in `BootScene.preload()`, nowhere else
@@ -104,7 +125,9 @@ Browser-based dungeon management sim inspired by Dungeon Keeper, built with Phas
 - Hot reload can break Phaser's WebGL context — if the screen goes black, hard refresh
 - TypeScript strict mode will flag Phaser's own types sometimes — use type assertions sparingly with a comment explaining why
 - Don't put game logic in UI components — UI reads state and emits input events, nothing more
-- The `ResourceManager.earn()` call in `GameScene.handleDigClick()` currently uses a type assertion for the resource type string — this should be refactored to use the `ResourceType` enum properly
+- CombatSystem needs `setSystems()` called after construction — don't forget this when adding the system in GameScene.create()
+- Room selling updates tile sprites in a 7x7 area scan around the click point to catch all multi-tile rooms
+- Heroes dig through earth tiles at 3s/tile — reinforced tiles block them (they can't dig REINFORCED)
 
 ## Assumptions
 
@@ -112,9 +135,26 @@ Browser-based dungeon management sim inspired by Dungeon Keeper, built with Phas
 - **Dungeon heart position**: Placed at the center of the grid (25, 25) with a 3x3 cleared area around it.
 - **Starting resources**: 500 gold, 100 mana. These are initial balance values subject to tuning.
 - **Mining reward**: Digging a tile earns 10 gold. Subject to balance tuning.
-- **Room placement**: Currently places rooms on single tiles. Multi-tile room placement (using the `size` field from room definitions) is a TODO.
+- **Room placement**: Multi-tile rooms place their full `minSize` footprint from the origin tile. All tiles must be DUG state.
 - **No save/load**: Game state is ephemeral — refreshing loses all progress. Save/load is a future feature.
 - **No sound**: Audio keys are defined but no audio files are loaded or played yet.
 - **No Vitest config**: Test runner is listed in the strategy but not yet set up in package.json. Will need `vitest` as a dev dependency and a test script.
 - **Phaser physics**: Arcade physics is enabled in config but not currently used. It's there for future creature/hero movement if needed.
 - **Single-player only**: No multiplayer or networking considerations.
+
+## Implementation Decisions
+
+- **Creature AI uses flat state machine, not hierarchical**: Each creature has a single `state` field and a switch-based update. Simpler to debug and extend. Utility-based AI considered but overkill for current scope.
+- **Movement is grid-snapped with interpolation**: Creatures move tile-by-tile along A* paths, with `moveProgress` (0-1) tracking sub-tile position for smooth rendering. Speed is tiles-per-second from creature stats.
+- **Needs thresholds at 60/100**: Hunger and tiredness trigger EATING/SLEEPING at 60. This gives creatures time to find food/lairs before maxing out. Happiness is a separate axis affected by pay, combat, and having a lair.
+- **Payday every 60 seconds**: Creatures with nonzero salary get paid from the gold pool. Failure to pay drops happiness by 15 per missed payday — creatures leave relatively quickly if unpaid.
+- **Spawn timer is 15 seconds**: When a room is placed that attracts a creature type, a 15-second timer starts. On expiry, one creature spawns at the nearest walkable tile to the map's top-center. Max creatures limited by lair tile count.
+- **Combat uses damage formula `attack * (1 - defense/(defense+50))`**: This is a diminishing-returns formula — defense reduces damage but never eliminates it. Random +-2 adds variance without making fights unpredictable.
+- **Guard room creatures have 2x engagement range**: They detect heroes at 4 tiles instead of 2. Non-guard creatures only fight heroes at distance <= 1 (adjacent).
+- **Room placement stays in placement mode after placing**: Allows quick multi-placement of the same room type. ESC or right-click exits.
+- **Sell refund is 50%**: Standard strategy game convention. Prevents exploit cycling.
+- **Waves scale at 15% per wave beyond defined waves**: Late game generates infinite waves with incrementing hero count and stat multiplier. Every 5th wave's last hero is a LORD with 3x stats.
+- **Heroes dig earth tiles at 3 seconds per tile**: If path to heart is blocked, heroes slowly carve through. They cannot dig reinforced tiles.
+- **XP thresholds are exponential**: 0, 100, 250, 500, 1000, 2000, 3500, 5500, 8000, 11000. Leveling gives +10% HP, +5% attack, +5% defense. Max level 10.
+- **Creature sprite tinting by state**: Green for eating, grey for sleeping, red for fighting. Simple visual feedback without needing animation sprites.
+- **Toast system for notifications**: Wave warnings, raid results, and game over use a centered toast that auto-dismisses after 3 seconds.

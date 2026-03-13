@@ -1,37 +1,37 @@
 [
   {
     "waveNumber": 1,
-    "heroTypes": ["PEASANT"],
-    "count": 3,
-    "delaySeconds": 120,
+    "heroTypes": ["KNIGHT"],
+    "count": 2,
+    "delaySeconds": 180,
     "difficultyMultiplier": 1.0
   },
   {
     "waveNumber": 2,
-    "heroTypes": ["PEASANT", "THIEF"],
-    "count": 5,
-    "delaySeconds": 180,
-    "difficultyMultiplier": 1.2
+    "heroTypes": ["KNIGHT", "THIEF"],
+    "count": 4,
+    "delaySeconds": 150,
+    "difficultyMultiplier": 1.15
   },
   {
     "waveNumber": 3,
     "heroTypes": ["KNIGHT", "THIEF"],
-    "count": 4,
-    "delaySeconds": 240,
-    "difficultyMultiplier": 1.5
+    "count": 6,
+    "delaySeconds": 180,
+    "difficultyMultiplier": 1.3
   },
   {
     "waveNumber": 4,
     "heroTypes": ["KNIGHT", "WIZARD"],
     "count": 6,
-    "delaySeconds": 300,
-    "difficultyMultiplier": 1.8
+    "delaySeconds": 180,
+    "difficultyMultiplier": 1.5
   },
   {
     "waveNumber": 5,
     "heroTypes": ["KNIGHT", "WIZARD", "LORD"],
     "count": 8,
-    "delaySeconds": 360,
-    "difficultyMultiplier": 2.5
+    "delaySeconds": 240,
+    "difficultyMultiplier": 2.0
   }
 ]

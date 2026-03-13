@@ -27,16 +27,21 @@ export enum RoomType {
   LIBRARY = 'LIBRARY',
   TRAINING_ROOM = 'TRAINING_ROOM',
   WORKSHOP = 'WORKSHOP',
+  GUARD_ROOM = 'GUARD_ROOM',
+  TRAP_ROOM = 'TRAP_ROOM',
 }
 
 /** Creature AI states */
 export enum CreatureState {
   IDLE = 'IDLE',
+  WANDERING = 'WANDERING',
   WORKING = 'WORKING',
   EATING = 'EATING',
   SLEEPING = 'SLEEPING',
   FIGHTING = 'FIGHTING',
+  FLEEING = 'FLEEING',
   MOVING = 'MOVING',
+  DEAD = 'DEAD',
 }
 
 /** Creature type identifiers */
@@ -55,6 +60,14 @@ export enum HeroType {
   WIZARD = 'WIZARD',
   THIEF = 'THIEF',
   LORD = 'LORD',
+}
+
+/** Hero AI states */
+export enum HeroState {
+  MOVING = 'MOVING',
+  FIGHTING = 'FIGHTING',
+  DIGGING = 'DIGGING',
+  DEAD = 'DEAD',
 }
 
 /** Trap type identifiers */
@@ -77,7 +90,7 @@ export interface CombatStats {
 export interface CreatureNeeds {
   hunger: number;
   tiredness: number;
-  pay: number;
+  happiness: number;
 }
 
 /** Resource types */
@@ -100,8 +113,10 @@ export interface RoomDefinition {
   name: string;
   cost: number;
   size: { width: number; height: number };
+  minSize: { width: number; height: number };
   attractsCreature: CreatureType | null;
   description: string;
+  color: string;
 }
 
 /** Creature definition from data file */
@@ -131,17 +146,42 @@ export interface CombatResult {
   defenderDefeated: boolean;
 }
 
+/** An active combat pairing tracked by CombatSystem */
+export interface CombatPairing {
+  creatureId: string;
+  heroId: string;
+  attackTimer: number;
+}
+
+/** XP level thresholds */
+export const XP_THRESHOLDS = [0, 100, 250, 500, 1000, 2000, 3500, 5500, 8000, 11000] as const;
+
+/** Max creature level */
+export const MAX_CREATURE_LEVEL = 10;
+
 /** Event names used across the game — pattern: 'system:action' */
 export const EVENTS = {
   TILE_DUG: 'grid:tileDug',
   ROOM_PLACED: 'grid:roomPlaced',
+  ROOM_SOLD: 'grid:roomSold',
   RESOURCE_EARNED: 'resource:earned',
   RESOURCE_SPENT: 'resource:spent',
   CREATURE_SPAWNED: 'creature:spawned',
   CREATURE_DIED: 'creature:died',
+  CREATURE_LEFT: 'creature:left',
   HERO_SPAWNED: 'hero:spawned',
   HERO_DEFEATED: 'hero:defeated',
+  RAID_WARNING: 'raid:warning',
   RAID_STARTED: 'raid:started',
+  RAID_DEFEATED: 'raid:defeated',
+  RAID_BREACHED: 'raid:breached',
   RAID_ENDED: 'raid:ended',
+  COMBAT_HIT: 'combat:hit',
+  COMBAT_ENDED: 'combat:ended',
   COMBAT_RESOLVED: 'combat:resolved',
+  HEART_DAMAGED: 'heart:damaged',
+  GAME_LOST: 'game:lost',
+  PLACEMENT_MODE: 'ui:placementMode',
+  PLACEMENT_CANCEL: 'ui:placementCancel',
+  TOAST: 'ui:toast',
 } as const;

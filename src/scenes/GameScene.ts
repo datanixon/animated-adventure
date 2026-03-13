@@ -5,7 +5,7 @@ import { RoomManager } from '../systems/RoomManager';
 import { CreatureManager } from '../systems/CreatureManager';
 import { CombatSystem } from '../systems/CombatSystem';
 import { HeroRaidSystem } from '../systems/HeroRaidSystem';
-import { TileState, CreatureType } from '../types';
+import { TileState, RoomType, ResourceType, CreatureType, EVENTS } from '../types';
 import { TILE_SIZE, pixelToGrid, gridToPixel } from '../utils/gridUtils';
 
 /** Camera scroll speed in pixels per second */
@@ -16,10 +16,21 @@ const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 2.0;
 const ZOOM_STEP = 0.1;
 
+/** Room tile colors (matching data file, as hex for Phaser tinting) */
+const ROOM_COLORS: Record<string, number> = {
+  LAIR: 0x664422,
+  HATCHERY: 0x88aa22,
+  TREASURY: 0xccaa00,
+  LIBRARY: 0x6644aa,
+  TRAINING_ROOM: 0xaa4444,
+  GUARD_ROOM: 0xcc6600,
+  WORKSHOP: 0x886644,
+  TRAP_ROOM: 0x884444,
+};
+
 /**
  * GameScene — primary gameplay scene. Owns all system instances,
  * handles input, renders the dungeon grid.
- * Thin orchestrator: wires up systems and handles input, doesn't contain game logic.
  */
 export class GameScene extends Phaser.Scene {
   private dungeonGrid!: DungeonGrid;
@@ -32,49 +43,85 @@ export class GameScene extends Phaser.Scene {
   /** Pre-allocated tile sprite pool for rendering */
   private tileSprites: Phaser.GameObjects.Image[] = [];
 
+  /** Creature sprite pool */
+  private creatureSprites: Map<string, Phaser.GameObjects.Image> = new Map();
+
+  /** Hero sprite pool */
+  private heroSprites: Map<string, Phaser.GameObjects.Image> = new Map();
+
   /** Keyboard cursors */
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
-  private wasd!: { W: Phaser.Input.Keyboard.Key; A: Phaser.Input.Keyboard.Key; S: Phaser.Input.Keyboard.Key; D: Phaser.Input.Keyboard.Key };
+  private wasd!: {
+    W: Phaser.Input.Keyboard.Key;
+    A: Phaser.Input.Keyboard.Key;
+    S: Phaser.Input.Keyboard.Key;
+    D: Phaser.Input.Keyboard.Key;
+  };
+  private escKey!: Phaser.Input.Keyboard.Key;
+
+  /** Room placement mode */
+  private placementMode: RoomType | null = null;
+  private placementHighlights: Phaser.GameObjects.Rectangle[] = [];
+
+  /** Shared event bus */
+  private eventBus!: Phaser.Events.EventEmitter;
 
   constructor() {
     super({ key: 'GameScene' });
   }
 
   create(): void {
-    // Create the shared event bus
-    const eventBus = new Phaser.Events.EventEmitter();
+    this.eventBus = new Phaser.Events.EventEmitter();
 
     // Initialize systems
-    this.dungeonGrid = new DungeonGrid(eventBus);
-    this.resourceManager = new ResourceManager(eventBus);
-    this.roomManager = new RoomManager(this.dungeonGrid, this.resourceManager, eventBus);
-    this.creatureManager = new CreatureManager(this.dungeonGrid, eventBus);
-    this.combatSystem = new CombatSystem(eventBus);
-    this.heroRaidSystem = new HeroRaidSystem(this.dungeonGrid, eventBus);
+    this.dungeonGrid = new DungeonGrid(this.eventBus);
+    this.resourceManager = new ResourceManager(this.eventBus);
+    this.roomManager = new RoomManager(this.dungeonGrid, this.resourceManager, this.eventBus);
+    this.creatureManager = new CreatureManager(this.dungeonGrid, this.resourceManager, this.eventBus);
+    this.combatSystem = new CombatSystem(this.eventBus);
+    this.heroRaidSystem = new HeroRaidSystem(this.dungeonGrid, this.eventBus);
 
-    // Share event bus with UIScene
-    this.registry.set('eventBus', eventBus);
+    // Wire combat system to creature/hero systems
+    this.combatSystem.setSystems(this.creatureManager, this.heroRaidSystem);
+
+    // Share with UIScene
+    this.registry.set('eventBus', this.eventBus);
     this.registry.set('resourceManager', this.resourceManager);
     this.registry.set('dungeonGrid', this.dungeonGrid);
+    this.registry.set('roomManager', this.roomManager);
+    this.registry.set('creatureManager', this.creatureManager);
+    this.registry.set('heroRaidSystem', this.heroRaidSystem);
 
-    // Set up camera
+    // Camera setup
     const worldWidth = this.dungeonGrid.width * TILE_SIZE;
     const worldHeight = this.dungeonGrid.height * TILE_SIZE;
     this.cameras.main.setBounds(0, 0, worldWidth, worldHeight);
     this.cameras.main.setBackgroundColor(0x000000);
 
-    // Center camera on dungeon heart
     const heart = this.dungeonGrid.getHeartPosition();
     const heartPixel = gridToPixel(heart);
     this.cameras.main.centerOn(heartPixel.x + TILE_SIZE / 2, heartPixel.y + TILE_SIZE / 2);
 
-    // Create tile sprites (pre-allocated pool)
+    // Render grid
     this.createTileSprites();
 
-    // Set up input
+    // Input
     this.setupInput();
 
-    // Spawn a starting imp
+    // Listen for placement mode from UI
+    this.eventBus.on(EVENTS.PLACEMENT_MODE, (roomType: RoomType) => {
+      this.placementMode = roomType;
+    });
+    this.eventBus.on(EVENTS.PLACEMENT_CANCEL, () => {
+      this.cancelPlacementMode();
+    });
+
+    // Listen for room sold to update tile sprites
+    this.eventBus.on(EVENTS.ROOM_SOLD, (coord: { col: number; row: number }) => {
+      this.updateTileSpriteAt(coord.col, coord.row);
+    });
+
+    // Spawn starting imp at heart
     this.creatureManager.spawnCreature(CreatureType.IMP, this.dungeonGrid.getHeartPosition());
   }
 
@@ -85,14 +132,21 @@ export class GameScene extends Phaser.Scene {
       const row = Math.floor(i / this.dungeonGrid.width);
       const pixel = gridToPixel({ col, row });
 
-      const textureKey = this.getTextureForTileState(tiles[i].state);
+      const textureKey = this.getTextureForTile(tiles[i]);
       const sprite = this.add.image(pixel.x + TILE_SIZE / 2, pixel.y + TILE_SIZE / 2, textureKey);
+
+      // Tint room tiles
+      if (tiles[i].state === TileState.ROOM && tiles[i].roomType) {
+        const color = ROOM_COLORS[tiles[i].roomType as string];
+        if (color) sprite.setTint(color);
+      }
+
       this.tileSprites.push(sprite);
     }
   }
 
-  private getTextureForTileState(state: TileState): string {
-    switch (state) {
+  private getTextureForTile(tile: { state: TileState; roomType: RoomType | null }): string {
+    switch (tile.state) {
       case TileState.EARTH:
         return 'tile-earth';
       case TileState.DUG:
@@ -106,8 +160,22 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  private updateTileSpriteAt(col: number, row: number): void {
+    const index = col + row * this.dungeonGrid.width;
+    if (index < 0 || index >= this.tileSprites.length) return;
+    const tile = this.dungeonGrid.getTiles()[index];
+    const textureKey = this.getTextureForTile(tile);
+    this.tileSprites[index].setTexture(textureKey);
+
+    if (tile.state === TileState.ROOM && tile.roomType) {
+      const color = ROOM_COLORS[tile.roomType as string];
+      if (color) this.tileSprites[index].setTint(color);
+    } else {
+      this.tileSprites[index].clearTint();
+    }
+  }
+
   private setupInput(): void {
-    // Keyboard for camera scrolling
     if (this.input.keyboard) {
       this.cursors = this.input.keyboard.createCursorKeys();
       this.wasd = {
@@ -116,22 +184,50 @@ export class GameScene extends Phaser.Scene {
         S: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.S),
         D: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.D),
       };
+      this.escKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
     }
 
-    // Left click to dig
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      if (pointer.rightButtonDown()) {
+        if (this.placementMode) {
+          this.cancelPlacementMode();
+        } else {
+          this.handleSellClick(pointer);
+        }
+        return;
+      }
       if (pointer.leftButtonDown()) {
-        this.handleDigClick(pointer);
+        if (this.placementMode) {
+          this.handlePlacementClick(pointer);
+        } else {
+          this.handleDigClick(pointer);
+        }
       }
     });
 
-    // Mouse wheel to zoom
-    this.input.on('wheel', (_pointer: Phaser.Input.Pointer, _gameObjects: Phaser.GameObjects.GameObject[], _deltaX: number, deltaY: number) => {
-      const camera = this.cameras.main;
-      if (deltaY > 0) {
-        camera.zoom = Math.max(MIN_ZOOM, camera.zoom - ZOOM_STEP);
-      } else {
-        camera.zoom = Math.min(MAX_ZOOM, camera.zoom + ZOOM_STEP);
+    // Prevent context menu on right-click
+    this.input.mouse?.disableContextMenu();
+
+    this.input.on(
+      'wheel',
+      (
+        _pointer: Phaser.Input.Pointer,
+        _gameObjects: Phaser.GameObjects.GameObject[],
+        _deltaX: number,
+        deltaY: number,
+      ) => {
+        const camera = this.cameras.main;
+        if (deltaY > 0) {
+          camera.zoom = Math.max(MIN_ZOOM, camera.zoom - ZOOM_STEP);
+        } else {
+          camera.zoom = Math.min(MAX_ZOOM, camera.zoom + ZOOM_STEP);
+        }
+      },
+    );
+
+    this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
+      if (this.placementMode) {
+        this.updatePlacementHighlight(pointer);
       }
     });
   }
@@ -142,26 +238,218 @@ export class GameScene extends Phaser.Scene {
 
     const didDig = this.dungeonGrid.dig(gridCoord);
     if (didDig) {
-      // Update the tile sprite
-      const index = gridCoord.col + gridCoord.row * this.dungeonGrid.width;
-      if (index >= 0 && index < this.tileSprites.length) {
-        this.tileSprites[index].setTexture('tile-dug');
-      }
-
-      // Earn gold from mining
-      this.resourceManager.earn('GOLD' as never, 10, 'mining');
+      this.updateTileSpriteAt(gridCoord.col, gridCoord.row);
+      this.resourceManager.earn(ResourceType.GOLD, 10, 'mining');
     }
   }
 
+  private handlePlacementClick(pointer: Phaser.Input.Pointer): void {
+    if (!this.placementMode) return;
+
+    const worldPoint = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    const gridCoord = pixelToGrid({ x: worldPoint.x, y: worldPoint.y });
+
+    const placed = this.roomManager.placeRoom(gridCoord, this.placementMode);
+    if (placed) {
+      const def = this.roomManager.getRoomDefinition(this.placementMode);
+      if (def) {
+        const { width, height } = def.minSize;
+        for (let r = gridCoord.row; r < gridCoord.row + height; r++) {
+          for (let c = gridCoord.col; c < gridCoord.col + width; c++) {
+            this.updateTileSpriteAt(c, r);
+          }
+        }
+      }
+      // Stay in placement mode for quick multi-placement
+    }
+  }
+
+  private handleSellClick(pointer: Phaser.Input.Pointer): void {
+    const worldPoint = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    const gridCoord = pixelToGrid({ x: worldPoint.x, y: worldPoint.y });
+
+    const tile = this.dungeonGrid.getTile(gridCoord);
+    if (!tile || tile.state !== TileState.ROOM) return;
+
+    // Displace creatures working at this tile
+    this.creatureManager.displaceFromRoom(gridCoord);
+
+    const sold = this.roomManager.sellRoom(gridCoord);
+    if (sold) {
+      // Update all tiles in the area (the sellRoom method handles multi-tile rooms)
+      // Re-scan a 3x3 area around the click to catch all room tiles
+      for (let r = gridCoord.row - 3; r <= gridCoord.row + 3; r++) {
+        for (let c = gridCoord.col - 3; c <= gridCoord.col + 3; c++) {
+          this.updateTileSpriteAt(c, r);
+        }
+      }
+    }
+  }
+
+  private updatePlacementHighlight(pointer: Phaser.Input.Pointer): void {
+    // Clear old highlights
+    for (const rect of this.placementHighlights) {
+      rect.destroy();
+    }
+    this.placementHighlights = [];
+
+    if (!this.placementMode) return;
+
+    const worldPoint = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    const gridCoord = pixelToGrid({ x: worldPoint.x, y: worldPoint.y });
+
+    const def = this.roomManager.getRoomDefinition(this.placementMode);
+    if (!def) return;
+
+    const canPlace = this.roomManager.canPlaceRoom(gridCoord, this.placementMode);
+    const color = canPlace ? 0x00ff00 : 0xff0000;
+
+    const { width, height } = def.minSize;
+    for (let r = gridCoord.row; r < gridCoord.row + height; r++) {
+      for (let c = gridCoord.col; c < gridCoord.col + width; c++) {
+        const px = gridToPixel({ col: c, row: r });
+        const rect = this.add.rectangle(
+          px.x + TILE_SIZE / 2,
+          px.y + TILE_SIZE / 2,
+          TILE_SIZE,
+          TILE_SIZE,
+          color,
+          0.3,
+        );
+        this.placementHighlights.push(rect);
+      }
+    }
+  }
+
+  private cancelPlacementMode(): void {
+    this.placementMode = null;
+    for (const rect of this.placementHighlights) {
+      rect.destroy();
+    }
+    this.placementHighlights = [];
+  }
+
   update(time: number, delta: number): void {
-    // Update camera position from input
+    // ESC cancels placement
+    if (this.escKey?.isDown && this.placementMode) {
+      this.cancelPlacementMode();
+    }
+
     this.updateCamera(delta);
 
-    // Update all game systems
+    // Update systems
     this.roomManager.update(time, delta);
     this.creatureManager.update(time, delta);
     this.combatSystem.update(time, delta);
     this.heroRaidSystem.update(time, delta);
+
+    // Update creature/hero sprite positions
+    this.renderCreatures();
+    this.renderHeroes();
+  }
+
+  private renderCreatures(): void {
+    const creatures = this.creatureManager.getCreatures();
+    const activeIds = new Set<string>();
+
+    for (const creature of creatures) {
+      activeIds.add(creature.id);
+      let sprite = this.creatureSprites.get(creature.id);
+      if (!sprite) {
+        const pixel = gridToPixel(creature.position);
+        sprite = this.add.image(
+          pixel.x + TILE_SIZE / 2,
+          pixel.y + TILE_SIZE / 2,
+          'creature-placeholder',
+        );
+        sprite.setDepth(10);
+        this.creatureSprites.set(creature.id, sprite);
+      }
+
+      // Interpolate position
+      const basePixel = gridToPixel(creature.position);
+      let targetX = basePixel.x + TILE_SIZE / 2;
+      let targetY = basePixel.y + TILE_SIZE / 2;
+
+      if (
+        creature.path.length > 0 &&
+        creature.pathIndex < creature.path.length &&
+        creature.moveProgress > 0
+      ) {
+        const nextTile = creature.path[creature.pathIndex];
+        const nextPixel = gridToPixel(nextTile);
+        targetX = basePixel.x + TILE_SIZE / 2 + (nextPixel.x - basePixel.x) * creature.moveProgress;
+        targetY = basePixel.y + TILE_SIZE / 2 + (nextPixel.y - basePixel.y) * creature.moveProgress;
+      }
+
+      sprite.setPosition(targetX, targetY);
+
+      // Visual state indicator: dim when sleeping, red tint when fighting
+      sprite.clearTint();
+      if (creature.state === 'SLEEPING') {
+        sprite.setTint(0x666666);
+      } else if (creature.state === 'FIGHTING') {
+        sprite.setTint(0xff4444);
+      } else if (creature.state === 'EATING') {
+        sprite.setTint(0x44ff44);
+      }
+    }
+
+    // Remove sprites for dead/removed creatures
+    for (const [id, sprite] of this.creatureSprites) {
+      if (!activeIds.has(id)) {
+        sprite.destroy();
+        this.creatureSprites.delete(id);
+      }
+    }
+  }
+
+  private renderHeroes(): void {
+    const heroes = this.heroRaidSystem.getHeroes();
+    const activeIds = new Set<string>();
+
+    for (const hero of heroes) {
+      if (hero.state === 'DEAD') continue;
+      activeIds.add(hero.id);
+      let sprite = this.heroSprites.get(hero.id);
+      if (!sprite) {
+        const pixel = gridToPixel(hero.position);
+        sprite = this.add.image(
+          pixel.x + TILE_SIZE / 2,
+          pixel.y + TILE_SIZE / 2,
+          'hero-placeholder',
+        );
+        sprite.setDepth(10);
+        this.heroSprites.set(hero.id, sprite);
+      }
+
+      const basePixel = gridToPixel(hero.position);
+      let targetX = basePixel.x + TILE_SIZE / 2;
+      let targetY = basePixel.y + TILE_SIZE / 2;
+
+      if (hero.path.length > 0 && hero.pathIndex < hero.path.length && hero.moveProgress > 0) {
+        const nextTile = hero.path[hero.pathIndex];
+        const nextPixel = gridToPixel(nextTile);
+        targetX = basePixel.x + TILE_SIZE / 2 + (nextPixel.x - basePixel.x) * hero.moveProgress;
+        targetY = basePixel.y + TILE_SIZE / 2 + (nextPixel.y - basePixel.y) * hero.moveProgress;
+      }
+
+      sprite.setPosition(targetX, targetY);
+
+      sprite.clearTint();
+      if (hero.state === 'FIGHTING') {
+        sprite.setTint(0xff4444);
+      } else if (hero.state === 'DIGGING') {
+        sprite.setTint(0xffaa00);
+      }
+    }
+
+    for (const [id, sprite] of this.heroSprites) {
+      if (!activeIds.has(id)) {
+        sprite.destroy();
+        this.heroSprites.delete(id);
+      }
+    }
   }
 
   private updateCamera(delta: number): void {

@@ -1,7 +1,10 @@
-import { GridCoord, RoomType, ResourceType, RoomDefinition } from '../types';
+import { GridCoord, TileState, RoomType, ResourceType, RoomDefinition, EVENTS } from '../types';
 import { DungeonGrid } from './DungeonGrid';
 import { ResourceManager } from './ResourceManager';
 import roomData from '../data/rooms.json';
+
+/** Sell-back ratio */
+const SELL_RATIO = 0.5;
 
 /**
  * RoomManager — validates room placement, tracks active rooms,
@@ -31,28 +34,79 @@ export class RoomManager {
     return this.roomDefinitions.find((r) => r.type === type);
   }
 
-  /** Attempt to place a room at the given coordinate */
-  placeRoom(coord: GridCoord, roomType: RoomType): boolean {
+  /**
+   * Check if a room can be placed at the given origin coord.
+   * Verifies all tiles in the room's minSize footprint are DUG.
+   */
+  canPlaceRoom(origin: GridCoord, roomType: RoomType): boolean {
     const definition = this.getRoomDefinition(roomType);
     if (!definition) return false;
 
-    // Check cost
     if (!this.resourceManager.canAfford(ResourceType.GOLD, definition.cost)) {
       return false;
     }
 
-    // Check if the tile is dug
-    const tile = this.dungeonGrid.getTile(coord);
-    if (!tile || tile.state !== 'DUG') return false;
+    const { width, height } = definition.minSize;
+    for (let row = origin.row; row < origin.row + height; row++) {
+      for (let col = origin.col; col < origin.col + width; col++) {
+        const tile = this.dungeonGrid.getTile({ col, row });
+        if (!tile || tile.state !== TileState.DUG) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
 
-    // Deduct cost and place
+  /** Place a room occupying all tiles in the minSize footprint from origin */
+  placeRoom(origin: GridCoord, roomType: RoomType): boolean {
+    if (!this.canPlaceRoom(origin, roomType)) return false;
+
+    const definition = this.getRoomDefinition(roomType);
+    if (!definition) return false;
+
     this.resourceManager.spend(ResourceType.GOLD, definition.cost, `room:${roomType}`);
-    this.dungeonGrid.placeRoom(coord, roomType);
 
-    const roomId = `${roomType}-${coord.col}-${coord.row}`;
-    this.activeRooms.set(roomId, { type: roomType, tiles: [coord] });
+    const tiles: GridCoord[] = [];
+    const { width, height } = definition.minSize;
+    for (let row = origin.row; row < origin.row + height; row++) {
+      for (let col = origin.col; col < origin.col + width; col++) {
+        const coord = { col, row };
+        this.dungeonGrid.placeRoom(coord, roomType);
+        tiles.push(coord);
+      }
+    }
+
+    const roomId = `${roomType}-${origin.col}-${origin.row}`;
+    this.activeRooms.set(roomId, { type: roomType, tiles });
 
     return true;
+  }
+
+  /** Sell a room that contains the given tile, returning 50% gold */
+  sellRoom(coord: GridCoord): boolean {
+    // Find the room containing this tile
+    for (const [roomId, room] of this.activeRooms) {
+      const containsTile = room.tiles.some((t) => t.col === coord.col && t.row === coord.row);
+      if (!containsTile) continue;
+
+      const definition = this.getRoomDefinition(room.type);
+      if (!definition) continue;
+
+      // Remove all tiles
+      for (const tile of room.tiles) {
+        this.dungeonGrid.removeRoom(tile);
+      }
+
+      // Refund
+      const refund = Math.floor(definition.cost * SELL_RATIO);
+      this.resourceManager.earn(ResourceType.GOLD, refund, `sell:${room.type}`);
+
+      this.activeRooms.delete(roomId);
+      this.eventEmitter.emit(EVENTS.ROOM_SOLD, coord, room.type);
+      return true;
+    }
+    return false;
   }
 
   /** Get count of active rooms of a given type */
@@ -64,14 +118,29 @@ export class RoomManager {
     return count;
   }
 
+  /** Get total tile count for a room type */
+  getRoomTileCount(type: RoomType): number {
+    let count = 0;
+    for (const room of this.activeRooms.values()) {
+      if (room.type === type) count += room.tiles.length;
+    }
+    return count;
+  }
+
   /** Get all room definitions */
   getAllRoomDefinitions(): RoomDefinition[] {
     return this.roomDefinitions;
   }
 
+  /** Get the room type at a given coord, or null */
+  getRoomAt(coord: GridCoord): RoomType | null {
+    const tile = this.dungeonGrid.getTile(coord);
+    if (!tile) return null;
+    return tile.roomType;
+  }
+
   /** Update — called each frame */
   update(_time: number, _delta: number): void {
-    // TODO: Calculate production rates from rooms
-    // TODO: Check room effects (creature attraction thresholds)
+    // Room production is handled by creature working states
   }
 }

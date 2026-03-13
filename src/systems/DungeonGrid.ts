@@ -1,5 +1,6 @@
 import { GridCoord, TileData, TileState, RoomType, TrapType, EVENTS } from '../types';
 import { coordToIndex, isInBounds, getCardinalNeighbors } from '../utils/gridUtils';
+import { findPath } from '../utils/pathfinding';
 
 /** Default dungeon dimensions */
 const DEFAULT_WIDTH = 50;
@@ -42,12 +43,10 @@ export class DungeonGrid {
       }
     }
 
-    // Place the dungeon heart at center with a small cleared area
     this.carveStartingArea();
   }
 
   private carveStartingArea(): void {
-    // Clear a 3x3 area around the dungeon heart
     for (let row = HEART_ROW - 1; row <= HEART_ROW + 1; row++) {
       for (let col = HEART_COL - 1; col <= HEART_COL + 1; col++) {
         const index = coordToIndex({ col, row }, this.width);
@@ -59,7 +58,6 @@ export class DungeonGrid {
         };
       }
     }
-    // Mark the heart tile itself
     const heartIndex = coordToIndex({ col: HEART_COL, row: HEART_ROW }, this.width);
     this.tiles[heartIndex].state = TileState.DUNGEON_HEART;
   }
@@ -97,6 +95,18 @@ export class DungeonGrid {
     return true;
   }
 
+  /** Remove a room from a tile, reverting to DUG */
+  removeRoom(coord: GridCoord): boolean {
+    const tile = this.getTile(coord);
+    if (!tile || tile.state !== TileState.ROOM) return false;
+
+    const oldRoomType = tile.roomType;
+    const index = coordToIndex(coord, this.width);
+    this.tiles[index] = { ...tile, state: TileState.DUG, roomType: null };
+    this.eventEmitter.emit(EVENTS.ROOM_SOLD, coord, oldRoomType);
+    return true;
+  }
+
   /** Reinforce a wall tile */
   reinforce(coord: GridCoord): boolean {
     const tile = this.getTile(coord);
@@ -127,5 +137,31 @@ export class DungeonGrid {
     return { col: HEART_COL, row: HEART_ROW };
   }
 
-  // TODO: Add pathfind() convenience method that delegates to findPath utility
+  /** Find all tiles matching a given room type */
+  findTilesWithRoom(roomType: RoomType): GridCoord[] {
+    const result: GridCoord[] = [];
+    for (let i = 0; i < this.tiles.length; i++) {
+      if (this.tiles[i].roomType === roomType) {
+        result.push({ col: i % this.width, row: Math.floor(i / this.width) });
+      }
+    }
+    return result;
+  }
+
+  /** Find all walkable tiles (DUG, ROOM, DUNGEON_HEART) */
+  findWalkableTiles(): GridCoord[] {
+    const result: GridCoord[] = [];
+    for (let i = 0; i < this.tiles.length; i++) {
+      const s = this.tiles[i].state;
+      if (s === TileState.DUG || s === TileState.ROOM || s === TileState.DUNGEON_HEART) {
+        result.push({ col: i % this.width, row: Math.floor(i / this.width) });
+      }
+    }
+    return result;
+  }
+
+  /** Convenience pathfinding method */
+  pathfind(start: GridCoord, end: GridCoord): GridCoord[] {
+    return findPath(this.tiles as TileData[], this.width, this.height, start, end);
+  }
 }

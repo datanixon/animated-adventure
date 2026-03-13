@@ -20,7 +20,7 @@ export class Creature {
     this.state = CreatureState.IDLE;
     this.position = position;
     this.stats = { ...stats };
-    this.needs = { hunger: 0, tiredness: 0, pay: 0 };
+    this.needs = { hunger: 0, tiredness: 0, happiness: 80 };
     this.targetPosition = null;
     this.currentPath = [];
   }
