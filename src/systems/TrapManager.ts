@@ -727,6 +727,53 @@ export class TrapManager {
     }
   }
 
+  // ==================== SAVE/LOAD ====================
+
+  /** Load trap state from save data */
+  loadState(data: {
+    placedTraps: {
+      id: string;
+      definitionId: string;
+      position: { col: number; row: number };
+      facing: string;
+      state: string;
+      currentCharges: number;
+      cooldownRemaining: number;
+      totalDamageDealt: number;
+      triggerCount: number;
+      killCount: number;
+    }[];
+    inventory: Record<string, number>;
+  }): void {
+    // Clear existing state
+    this.traps = [];
+    this.trapGrid.fill(null);
+    this.activeEffects = [];
+    this.inventory = new Map(Object.entries(data.inventory));
+
+    // Restore placed traps
+    for (const saved of data.placedTraps) {
+      const instance: TrapInstance = {
+        id: saved.id,
+        definitionId: saved.definitionId,
+        position: { col: saved.position.col, row: saved.position.row },
+        facing: saved.facing as FacingDirection,
+        state: saved.state as TrapState,
+        currentCharges: saved.currentCharges,
+        cooldownRemaining: saved.cooldownRemaining,
+        timedAccumulator: 0,
+        totalDamageDealt: saved.totalDamageDealt,
+        triggerCount: saved.triggerCount,
+        killCount: saved.killCount,
+      };
+      this.traps.push(instance);
+      const idx = instance.position.col + instance.position.row * this.gridWidth;
+      if (idx >= 0 && idx < this.trapGrid.length) {
+        this.trapGrid[idx] = instance;
+      }
+    }
+  }
+
   private cleanupDestroyedTraps(): void {
     const toRemove: string[] = [];
     for (const trap of this.traps) {

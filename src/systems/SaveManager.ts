@@ -1,8 +1,9 @@
 import { TileData, EVENTS } from '../types';
 import { CreatureInstance } from './CreatureManager';
+import { TrapInstance } from '../types/traps';
 
 /** Current save format version */
-const SAVE_VERSION = 1;
+const SAVE_VERSION = 2;
 
 /** Auto-save interval (ms) — every 60 seconds */
 const AUTO_SAVE_INTERVAL = 60000;
@@ -33,6 +34,32 @@ export interface SaveData {
     nextRaidTimer: number;
     raidActive: boolean;
   };
+  traps?: {
+    placedTraps: SerializedTrap[];
+    inventory: Record<string, number>;
+    craftingQueue: { trapId: string; remainingTime: number; totalTime: number }[];
+    unlocks: {
+      unlockedTraps: string[];
+      researchQueue: { trapId: string; remainingTime: number; totalTime: number }[];
+      heroesDefeated: number;
+      highestWave: number;
+    };
+    comboStats: Record<string, { timesTriggered: number; totalBonusDamage: number }>;
+  };
+}
+
+/** Serialized trap instance */
+interface SerializedTrap {
+  id: string;
+  definitionId: string;
+  position: { col: number; row: number };
+  facing: string;
+  state: string;
+  currentCharges: number;
+  cooldownRemaining: number;
+  totalDamageDealt: number;
+  triggerCount: number;
+  killCount: number;
 }
 
 /** Creature data stripped of runtime-only fields */
@@ -82,8 +109,20 @@ export class SaveManager {
     heartHP: number,
     nextRaidTimer: number,
     raidActive: boolean,
+    trapState?: {
+      placedTraps: readonly TrapInstance[];
+      inventory: ReadonlyMap<string, number>;
+      craftingQueue: readonly { trapId: string; remainingTime: number; totalTime: number }[];
+      unlocks: {
+        unlockedTraps: string[];
+        researchQueue: { trapId: string; remainingTime: number; totalTime: number }[];
+        heroesDefeated: number;
+        highestWave: number;
+      };
+      comboStats: ReadonlyMap<string, { timesTriggered: number; totalBonusDamage: number }>;
+    },
   ): SaveData {
-    return {
+    const data: SaveData = {
       version: SAVE_VERSION,
       timestamp: Date.now(),
       grid: {
@@ -102,6 +141,38 @@ export class SaveManager {
         nextRaidTimer,
         raidActive,
       },
+    };
+
+    if (trapState) {
+      data.traps = {
+        placedTraps: trapState.placedTraps.map((t) => this.serializeTrap(t)),
+        inventory: Object.fromEntries(trapState.inventory),
+        craftingQueue: trapState.craftingQueue.map((q) => ({ ...q })),
+        unlocks: {
+          unlockedTraps: [...trapState.unlocks.unlockedTraps],
+          researchQueue: trapState.unlocks.researchQueue.map((r) => ({ ...r })),
+          heroesDefeated: trapState.unlocks.heroesDefeated,
+          highestWave: trapState.unlocks.highestWave,
+        },
+        comboStats: Object.fromEntries(trapState.comboStats),
+      };
+    }
+
+    return data;
+  }
+
+  private serializeTrap(trap: TrapInstance): SerializedTrap {
+    return {
+      id: trap.id,
+      definitionId: trap.definitionId,
+      position: { col: trap.position.col, row: trap.position.row },
+      facing: trap.facing,
+      state: trap.state,
+      currentCharges: trap.currentCharges,
+      cooldownRemaining: trap.cooldownRemaining,
+      totalDamageDealt: trap.totalDamageDealt,
+      triggerCount: trap.triggerCount,
+      killCount: trap.killCount,
     };
   }
 

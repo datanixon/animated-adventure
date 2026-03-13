@@ -10,7 +10,9 @@ import { SaveManager, SaveData } from '../systems/SaveManager';
 import { TrapManager } from '../systems/TrapManager';
 import { TrapComboSystem } from '../systems/TrapComboSystem';
 import { CraftingSystem } from '../systems/CraftingSystem';
+import { TrapUnlockManager } from '../systems/TrapUnlockManager';
 import { TileState, RoomType, ResourceType, CreatureType, EVENTS } from '../types';
+import { TrapState, FacingDirection } from '../types/traps';
 import { TILE_SIZE, pixelToGrid, gridToPixel } from '../utils/gridUtils';
 
 /** Camera scroll speed in pixels per second */
@@ -49,6 +51,7 @@ export class GameScene extends Phaser.Scene {
   private trapManager!: TrapManager;
   private trapComboSystem!: TrapComboSystem;
   private craftingSystem!: CraftingSystem;
+  private trapUnlockManager!: TrapUnlockManager;
   private paused: boolean = false;
 
   /** Pre-allocated tile sprite pool for rendering */
@@ -73,6 +76,14 @@ export class GameScene extends Phaser.Scene {
   /** Room placement mode */
   private placementMode: RoomType | null = null;
   private placementHighlights: Phaser.GameObjects.Rectangle[] = [];
+
+  /** Trap placement mode */
+  private trapPlacementMode: { trapId: string; facing: FacingDirection } | null = null;
+  private trapPlacementHighlight: Phaser.GameObjects.Rectangle | null = null;
+  private trapRangeHighlights: Phaser.GameObjects.Rectangle[] = [];
+
+  /** Placed trap visual indicators */
+  private trapSprites: Map<string, Phaser.GameObjects.Rectangle> = new Map();
 
   /** Shared event bus */
   private eventBus!: Phaser.Events.EventEmitter;
@@ -101,12 +112,18 @@ export class GameScene extends Phaser.Scene {
     // Wire trap system to creature/hero systems
     this.trapManager.setSystems(this.heroRaidSystem, this.creatureManager);
 
+    // Wire hero raid system to trap manager for trap awareness
+    this.heroRaidSystem.setTrapManager(this.trapManager);
+
     // Initialize combo detection (event-driven, no per-frame update)
     this.trapComboSystem = new TrapComboSystem(this.eventBus);
 
     // Initialize crafting system
     this.craftingSystem = new CraftingSystem(this.resourceManager, this.dungeonGrid, this.eventBus);
     this.craftingSystem.setSystems(this.trapManager, this.creatureManager);
+
+    // Initialize unlock system
+    this.trapUnlockManager = new TrapUnlockManager(this.dungeonGrid, this.resourceManager, this.eventBus);
 
     // Initialize sound system
     this.soundManager = new SoundManager(this, this.eventBus);
@@ -126,6 +143,7 @@ export class GameScene extends Phaser.Scene {
     this.registry.set('trapManager', this.trapManager);
     this.registry.set('trapComboSystem', this.trapComboSystem);
     this.registry.set('craftingSystem', this.craftingSystem);
+    this.registry.set('trapUnlockManager', this.trapUnlockManager);
 
     // Camera setup
     const worldWidth = this.dungeonGrid.width * TILE_SIZE;
@@ -145,10 +163,20 @@ export class GameScene extends Phaser.Scene {
 
     // Listen for placement mode from UI
     this.eventBus.on(EVENTS.PLACEMENT_MODE, (roomType: RoomType) => {
+      this.cancelTrapPlacementMode();
       this.placementMode = roomType;
     });
     this.eventBus.on(EVENTS.PLACEMENT_CANCEL, () => {
       this.cancelPlacementMode();
+    });
+
+    // Listen for trap placement mode from UI
+    this.eventBus.on(EVENTS.TRAP_PLACEMENT_MODE, (data: { trapId: string; facing: FacingDirection }) => {
+      this.cancelPlacementMode();
+      this.trapPlacementMode = data;
+    });
+    this.eventBus.on(EVENTS.TRAP_PLACEMENT_CANCEL, () => {
+      this.cancelTrapPlacementMode();
     });
 
     // Listen for room sold to update tile sprites
@@ -159,6 +187,11 @@ export class GameScene extends Phaser.Scene {
     // Listen for pause toggle
     this.eventBus.on(EVENTS.PAUSE_TOGGLE, () => {
       this.paused = !this.paused;
+    });
+
+    // Track wave progress for unlock conditions
+    this.eventBus.on(EVENTS.RAID_STARTED, () => {
+      this.trapUnlockManager.setHighestWave(this.heroRaidSystem.getCurrentWave());
     });
 
     // Listen for save/load requests from UI
@@ -242,6 +275,8 @@ export class GameScene extends Phaser.Scene {
       if (pointer.rightButtonDown()) {
         if (this.placementMode) {
           this.cancelPlacementMode();
+        } else if (this.trapPlacementMode) {
+          this.cancelTrapPlacementMode();
         } else {
           this.handleSellClick(pointer);
         }
@@ -250,8 +285,10 @@ export class GameScene extends Phaser.Scene {
       if (pointer.leftButtonDown()) {
         if (this.placementMode) {
           this.handlePlacementClick(pointer);
+        } else if (this.trapPlacementMode) {
+          this.handleTrapPlacementClick(pointer);
         } else {
-          this.handleDigClick(pointer);
+          this.handleDigOrTrapClick(pointer);
         }
       }
     });
@@ -279,13 +316,23 @@ export class GameScene extends Phaser.Scene {
     this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
       if (this.placementMode) {
         this.updatePlacementHighlight(pointer);
+      } else if (this.trapPlacementMode) {
+        this.updateTrapPlacementHighlight(pointer);
       }
     });
   }
 
-  private handleDigClick(pointer: Phaser.Input.Pointer): void {
+  private handleDigOrTrapClick(pointer: Phaser.Input.Pointer): void {
     const worldPoint = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
     const gridCoord = pixelToGrid({ x: worldPoint.x, y: worldPoint.y });
+
+    // Check if clicking on a placed trap
+    const trap = this.trapManager.getTrapAt(gridCoord);
+    if (trap) {
+      const uiScene = this.scene.get('UIScene') as import('./UIScene').UIScene;
+      uiScene.showTrapInfo(trap.id);
+      return;
+    }
 
     const didDig = this.dungeonGrid.dig(gridCoord);
     if (didDig) {
@@ -380,11 +427,137 @@ export class GameScene extends Phaser.Scene {
     this.placementHighlights = [];
   }
 
+  // ==================== TRAP PLACEMENT ====================
+
+  private handleTrapPlacementClick(pointer: Phaser.Input.Pointer): void {
+    if (!this.trapPlacementMode) return;
+
+    const worldPoint = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    const gridCoord = pixelToGrid({ x: worldPoint.x, y: worldPoint.y });
+
+    const placed = this.trapManager.placeTrap(
+      gridCoord,
+      this.trapPlacementMode.trapId,
+      this.trapPlacementMode.facing,
+    );
+    if (placed) {
+      // Stay in placement mode for quick multi-placement (if more inventory)
+      const inv = this.trapManager.getInventory().get(this.trapPlacementMode.trapId) ?? 0;
+      if (inv <= 0) {
+        this.cancelTrapPlacementMode();
+      }
+    }
+  }
+
+  private cancelTrapPlacementMode(): void {
+    this.trapPlacementMode = null;
+    this.clearTrapPlacementHighlights();
+  }
+
+  private clearTrapPlacementHighlights(): void {
+    if (this.trapPlacementHighlight) {
+      this.trapPlacementHighlight.destroy();
+      this.trapPlacementHighlight = null;
+    }
+    for (const rect of this.trapRangeHighlights) {
+      rect.destroy();
+    }
+    this.trapRangeHighlights = [];
+  }
+
+  private updateTrapPlacementHighlight(pointer: Phaser.Input.Pointer): void {
+    this.clearTrapPlacementHighlights();
+    if (!this.trapPlacementMode) return;
+
+    const worldPoint = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    const gridCoord = pixelToGrid({ x: worldPoint.x, y: worldPoint.y });
+
+    const def = this.trapManager.getDefinition(this.trapPlacementMode.trapId);
+    if (!def) return;
+
+    const canPlace = this.trapManager.canPlace(gridCoord, def);
+    const color = canPlace ? 0x00ffaa : 0xff4444;
+    const px = gridToPixel(gridCoord);
+
+    this.trapPlacementHighlight = this.add.rectangle(
+      px.x + TILE_SIZE / 2, px.y + TILE_SIZE / 2,
+      TILE_SIZE, TILE_SIZE, color, 0.4,
+    );
+
+    // Show range preview for proximity traps
+    if (def.triggerRange > 0) {
+      for (let dr = -def.triggerRange; dr <= def.triggerRange; dr++) {
+        for (let dc = -def.triggerRange; dc <= def.triggerRange; dc++) {
+          if (dr === 0 && dc === 0) continue;
+          if (Math.abs(dr) + Math.abs(dc) > def.triggerRange) continue;
+          const rp = gridToPixel({ col: gridCoord.col + dc, row: gridCoord.row + dr });
+          const rangeRect = this.add.rectangle(
+            rp.x + TILE_SIZE / 2, rp.y + TILE_SIZE / 2,
+            TILE_SIZE, TILE_SIZE, 0x4488ff, 0.15,
+          );
+          this.trapRangeHighlights.push(rangeRect);
+        }
+      }
+    }
+  }
+
+  // ==================== TRAP VISUAL INDICATORS ====================
+
+  private renderTraps(): void {
+    const traps = this.trapManager.getTraps();
+    const activeIds = new Set<string>();
+
+    for (const trap of traps) {
+      activeIds.add(trap.id);
+      let sprite = this.trapSprites.get(trap.id);
+
+      if (!sprite) {
+        const px = gridToPixel(trap.position);
+        sprite = this.add.rectangle(
+          px.x + TILE_SIZE / 2, px.y + TILE_SIZE / 2,
+          TILE_SIZE * 0.7, TILE_SIZE * 0.7,
+          0xcc4400, 0.8,
+        );
+        sprite.setDepth(5);
+        this.trapSprites.set(trap.id, sprite);
+      }
+
+      // Color by state
+      switch (trap.state) {
+        case TrapState.READY:
+          sprite.setFillStyle(0x44cc44, 0.6);
+          break;
+        case TrapState.COOLDOWN:
+          sprite.setFillStyle(0x4444cc, 0.5);
+          break;
+        case TrapState.DEPLETED:
+          sprite.setFillStyle(0x888888, 0.4);
+          break;
+        case TrapState.TRIGGERED:
+          sprite.setFillStyle(0xff4444, 0.8);
+          break;
+        default:
+          sprite.setFillStyle(0xcc4400, 0.5);
+          break;
+      }
+    }
+
+    // Remove sprites for destroyed traps
+    for (const [id, sprite] of this.trapSprites) {
+      if (!activeIds.has(id)) {
+        sprite.destroy();
+        this.trapSprites.delete(id);
+      }
+    }
+  }
+
   update(time: number, delta: number): void {
     // ESC toggles pause menu (or cancels placement)
     if (Phaser.Input.Keyboard.JustDown(this.escKey)) {
       if (this.placementMode) {
         this.cancelPlacementMode();
+      } else if (this.trapPlacementMode) {
+        this.cancelTrapPlacementMode();
       } else {
         this.eventBus.emit(EVENTS.PAUSE_TOGGLE);
       }
@@ -404,13 +577,15 @@ export class GameScene extends Phaser.Scene {
     this.heroRaidSystem.update(time, delta);
     this.trapManager.update(time, delta);
     this.craftingSystem.update(time, delta);
+    this.trapUnlockManager.update(time, delta);
 
     // Auto-save
     this.saveManager.updateAutoSave(delta, () => this.createSaveData());
 
-    // Update creature/hero sprite positions
+    // Update creature/hero/trap sprite positions
     this.renderCreatures();
     this.renderHeroes();
+    this.renderTraps();
   }
 
   private renderCreatures(): void {
@@ -506,6 +681,8 @@ export class GameScene extends Phaser.Scene {
         sprite.setTint(0xff4444);
       } else if (hero.state === 'DIGGING') {
         sprite.setTint(0xffaa00);
+      } else if (hero.state === 'DISARMING') {
+        sprite.setTint(0x44ffff);
       }
     }
 
@@ -530,6 +707,13 @@ export class GameScene extends Phaser.Scene {
       this.heroRaidSystem.getHeartHP(),
       0, // nextRaidTimer not directly accessible, default
       this.heroRaidSystem.isRaidActive(),
+      {
+        placedTraps: this.trapManager.getTraps(),
+        inventory: this.trapManager.getInventory(),
+        craftingQueue: this.craftingSystem.getQueue(),
+        unlocks: this.trapUnlockManager.serialize(),
+        comboStats: this.trapComboSystem.getComboStats(),
+      },
     );
   }
 
@@ -549,16 +733,28 @@ export class GameScene extends Phaser.Scene {
     // Rebuild raid state
     this.heroRaidSystem.loadState(data.raid.currentWave, data.raid.heartHP, data.raid.raidActive);
 
+    // Rebuild trap state
+    if (data.traps) {
+      this.trapManager.loadState({
+        placedTraps: data.traps.placedTraps,
+        inventory: data.traps.inventory,
+      });
+      this.craftingSystem.loadQueue(data.traps.craftingQueue);
+      this.trapUnlockManager.load(data.traps.unlocks);
+    }
+
     // Rebuild tile sprites
     for (const sprite of this.tileSprites) sprite.destroy();
     this.tileSprites = [];
     this.createTileSprites();
 
-    // Clear creature/hero sprites (will be recreated in render)
+    // Clear creature/hero/trap sprites (will be recreated in render)
     for (const [, sprite] of this.creatureSprites) sprite.destroy();
     this.creatureSprites.clear();
     for (const [, sprite] of this.heroSprites) sprite.destroy();
     this.heroSprites.clear();
+    for (const [, sprite] of this.trapSprites) sprite.destroy();
+    this.trapSprites.clear();
 
     // Re-share updated systems
     this.registry.set('dungeonGrid', this.dungeonGrid);

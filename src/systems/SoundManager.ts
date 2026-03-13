@@ -1,4 +1,5 @@
 import { EVENTS } from '../types';
+import { TRAP_EVENTS } from '../types/traps';
 
 /** Mapping from game events to sound effect keys */
 const EVENT_SOUND_MAP: Record<string, string> = {
@@ -11,6 +12,12 @@ const EVENT_SOUND_MAP: Record<string, string> = {
   [EVENTS.CREATURE_DIED]: 'sfx_death',
   [EVENTS.RAID_DEFEATED]: 'sfx_victory',
   [EVENTS.GAME_LOST]: 'sfx_defeat',
+  [TRAP_EVENTS.TRAP_TRIGGERED]: 'sfx_trap_trigger',
+  [TRAP_EVENTS.TRAP_CRAFTED]: 'sfx_trap_crafted',
+  [TRAP_EVENTS.TRAP_PLACED]: 'sfx_trap_placed',
+  [TRAP_EVENTS.TRAP_DESTROYED]: 'sfx_trap_destroyed',
+  [TRAP_EVENTS.TRAP_ALARM]: 'sfx_alarm',
+  [TRAP_EVENTS.COMBO_TRIGGERED]: 'sfx_combo',
 };
 
 /**

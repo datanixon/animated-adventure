@@ -22,14 +22,14 @@
   },
   {
     "waveNumber": 4,
-    "heroTypes": ["KNIGHT", "WIZARD"],
+    "heroTypes": ["KNIGHT", "WIZARD", "ROGUE"],
     "count": 6,
     "delaySeconds": 180,
     "difficultyMultiplier": 1.5
   },
   {
     "waveNumber": 5,
-    "heroTypes": ["KNIGHT", "WIZARD", "LORD"],
+    "heroTypes": ["KNIGHT", "WIZARD", "ROGUE", "LORD"],
     "count": 8,
     "delaySeconds": 240,
     "difficultyMultiplier": 2.0

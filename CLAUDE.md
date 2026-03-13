@@ -60,10 +60,11 @@ Browser-based dungeon management sim inspired by Dungeon Keeper, built with Phas
 - **CreatureManager** (`src/systems/CreatureManager.ts`): Full AI state machine: IDLE → WANDERING → WORKING → EATING → SLEEPING → FIGHTING → FLEEING → DEAD. Needs system (hunger, tiredness, happiness). Payday timer every 60s. Spawn timers triggered by room placement. XP/leveling system. Movement along A* paths with speed-based interpolation.
 - **ResourceManager** (`src/systems/ResourceManager.ts`): Tracks gold and mana. Provides `earn(type, amount, source)` and `spend(type, amount, purpose)` with event emission for UI updates.
 - **CombatSystem** (`src/systems/CombatSystem.ts`): Auto-detects creatures and heroes within range every 500ms. Creates 1v1 combat pairings. Resolves combat rounds on a timer using damage formula: `attack * (1 - defense/(defense+50)) + random(-2, +2)`. Awards XP on kills. Guard room creatures have extended engagement range.
-- **HeroRaidSystem** (`src/systems/HeroRaidSystem.ts`): Spawns hero waves on a timer (first at 3 min, then every 2-4 min). 30-second warning before each raid. Heroes pathfind to dungeon heart; dig through earth tiles (3s/tile) if path is blocked. Dungeon heart has HP (100). Waves scale by 15%/wave beyond defined waves. Every 5th wave includes a 3x-stats hero leader. Emits game:lost on heart destruction.
-- **TrapManager** (`src/systems/TrapManager.ts`): Manages trap lifecycle — placement validation (floor/wall/deployable/special), trigger detection (STEP/PROXIMITY/TIMED/MANUAL/INTERACT/PASSIVE), damage application with AoE, active effects (DOT/slow/freeze/fear/teleport/chain/alert), friendly fire, recharging. Uses spatial trapGrid for O(1) lookup. 12 trap types across 4 categories defined in `src/data/traps.json`.
-- **TrapComboSystem** (`src/systems/TrapComboSystem.ts`): Event-driven combo detection. Maintains a ring buffer of recent trap triggers. On each trigger, scans 8 combo definitions from `src/data/combos.json` for matches based on required traps, time windows, and target conditions. Emits `combo:triggered` with bonus effects.
-- **CraftingSystem** (`src/systems/CraftingSystem.ts`): FIFO crafting queue processed by Tinkerer creatures in Workshops. Craft speed scales with active tinkerers: `baseCraftTime / (1 + 0.3 × tinkererCount)`. No-workshop penalty: 3× craft time. Crafted traps go to trap inventory. Max 5 queue items per Workshop.
+- **HeroRaidSystem** (`src/systems/HeroRaidSystem.ts`): Spawns hero waves on a timer (first at 3 min, then every 2-4 min). 30-second warning before each raid. Heroes pathfind to dungeon heart; dig through earth tiles (3s/tile) if path is blocked. Dungeon heart has HP (100). Waves scale by 15%/wave beyond defined waves. Every 5th wave includes a 3x-stats hero leader. Emits game:lost on heart destruction. **Trap awareness**: Heroes detect traps based on type-specific detection ranges (0-4 tiles base + 0.5/wave scaling). Rogues can DISARM traps (3s). Other hero types re-pathfind to avoid detected traps. 6 hero types: PEASANT, KNIGHT, WIZARD, THIEF, ROGUE, LORD.
+- **TrapManager** (`src/systems/TrapManager.ts`): Manages trap lifecycle — placement validation (floor/wall/deployable/special), trigger detection (STEP/PROXIMITY/TIMED/MANUAL/INTERACT/PASSIVE), damage application with AoE, active effects (DOT/slow/freeze/fear/teleport/chain/alert), friendly fire, recharging. Uses spatial trapGrid for O(1) lookup. 12 trap types across 4 categories defined in `src/data/traps.json`. Save/load support via `loadState()`.
+- **TrapComboSystem** (`src/systems/TrapComboSystem.ts`): Event-driven combo detection. Maintains a ring buffer of recent trap triggers. On each trigger, scans 8 combo definitions from `src/data/combos.json` for matches based on required traps, time windows, and target conditions. Emits `combo:triggered` with bonus effects. Combo popup in UIScene.
+- **CraftingSystem** (`src/systems/CraftingSystem.ts`): FIFO crafting queue processed by Tinkerer creatures in Workshops. Craft speed scales with active tinkerers: `baseCraftTime / (1 + 0.3 × tinkererCount)`. No-workshop penalty: 3× craft time. Crafted traps go to trap inventory. Max 5 queue items per Workshop. Save/load via `loadQueue()`.
+- **TrapUnlockManager** (`src/systems/TrapUnlockManager.ts`): Tracks trap unlock progression. Three unlock types: default (available from start), research (requires Library + mana + time), and condition-based (heroesDefeated count, wave reached). Research queue processed FIFO when Library exists. Unlock definitions in `src/data/unlocks.json`. Serialize/load support for save games.
 
 ## Creature AI State Machine
 
@@ -96,7 +97,7 @@ Needs: hunger +1/s, tiredness +0.5/s. Thresholds at 60. Happiness drops without 
 - Event constants defined in `src/types/index.ts` as `EVENTS` object
 - UI subscribes to events from systems — never polls
 - Event bus is shared via `scene.registry` between GameScene and UIScene
-- Systems also shared via registry: `resourceManager`, `dungeonGrid`, `roomManager`, `creatureManager`, `heroRaidSystem`, `soundManager`, `saveManager`
+- Systems also shared via registry: `resourceManager`, `dungeonGrid`, `roomManager`, `creatureManager`, `heroRaidSystem`, `soundManager`, `saveManager`, `trapManager`, `trapComboSystem`, `craftingSystem`, `trapUnlockManager`
 
 ## Performance Rules
 
@@ -143,7 +144,7 @@ Needs: hunger +1/s, tiredness +0.5/s. Thresholds at 60. Happiness drops without 
 - **Room placement**: Multi-tile rooms place their full `minSize` footprint from the origin tile. All tiles must be DUG state.
 - **Save/Load**: SaveManager serializes game state to localStorage with 3 save slots. Auto-save every 60s to slot 0. Pause menu (ESC) provides Save/Load/Quit options.
 - **Sound**: SoundManager wraps Phaser audio with event-driven sound effects. No-op when audio files aren't loaded. Mute toggle in UIScene. Drop audio files into public/assets/audio/ and load in BootScene.
-- **Tests**: Vitest configured with 47 tests across 6 test files covering DungeonGrid, pathfinding, ResourceManager, CreatureManager, CombatSystem, and SaveManager.
+- **Tests**: Vitest configured with 90 tests across 10 test files covering DungeonGrid, pathfinding, ResourceManager, CreatureManager, CombatSystem, SaveManager, TrapManager, TrapComboSystem, CraftingSystem, and TrapUnlockManager.
 - **Phaser physics**: Arcade physics is enabled in config but not currently used. It's there for future creature/hero movement if needed.
 - **Single-player only**: No multiplayer or networking considerations.
 
@@ -154,8 +155,8 @@ All core gameplay systems are implemented and functional:
 - **Creature AI**: 8-state AI with needs system, XP/leveling, payday, spawn timers (6 creature types including Tinkerer)
 - **Combat**: Auto-detection, 1v1 pairings, damage formula with defense diminishing returns
 - **Hero Raids**: Wave timer, pathfinding heroes, dungeon heart HP, wave scaling
-- **Trap System**: 12 trap types (4 categories), placement validation, 6 trigger types, active effects (DOT/slow/freeze/fear/teleport/chain), friendly fire, recharging, combo detection (8 combos), Workshop crafting queue with Tinkerer speed bonuses
-- **Infrastructure**: A* path caching with request batching, event-driven sound system, save/load with localStorage and pause menu, 47 Vitest unit tests
+- **Trap System**: 12 trap types (4 categories), placement validation, 6 trigger types, active effects (DOT/slow/freeze/fear/teleport/chain), friendly fire, recharging, combo detection (8 combos), Workshop crafting queue with Tinkerer speed bonuses. Full UI with tab toggle (Rooms/Traps), category-organized trap panel, crafting queue display, placement mode with range preview, direction selectors for wall/boulder traps, placed trap info popups with recharge/remove, visual indicators on grid, combo popups. Trap unlock progression (default/research/condition). Research via Library. Hero trap awareness AI with ROGUE hero disarming. Save/load integration for all trap state.
+- **Infrastructure**: A* path caching with request batching, event-driven sound system (including trap sounds), save/load with localStorage and pause menu (version 2 format with traps), 90 Vitest unit tests across 10 files
 
 ## Implementation Decisions
 
@@ -188,3 +189,13 @@ All core gameplay systems are implemented and functional:
 - **Soul Harvester tracks recent kills**: Uses a timestamp array of nearby kills. When kills in a time window meet the threshold, it spawns an IMP as a placeholder for the "ghost creature" concept. The spawn type could be upgraded to a proper ghost entity later.
 - **Combo bonus effects are emitted but not all applied**: The combo system emits `combo:triggered` events with bonus data. Some bonuses (like damageMultiplier) require the damage to be re-applied retroactively — this is tracked in the event but actual damage modification is deferred to a future UI/integration pass.
 - **Workshop cost increased to 800g**: Spec called for this. The Workshop now attracts TINKERER creature type (new) instead of being generic.
+- **UIScene tab toggle**: Right panel switches between Rooms and Traps tabs. Tab switch cancels any active placement mode. Trap panel shows traps organized by category (floor/wall/deployable/special) with crafting queue and research queue displays below.
+- **Trap button interaction**: Left-click queues crafting (if unlocked), right-click enters placement mode from inventory. Locked traps show unlock requirements; clicking initiates research for research-type unlocks.
+- **Direction selector popup**: Wall traps and boulders show a centered popup with N/S/E/W buttons before entering placement mode. The facing direction is passed to TrapManager.placeTrap().
+- **Trap visual indicators**: Placed traps render as colored rectangles on the grid at depth 5 (below creatures/heroes at 10). Color by state: green=READY, blue=COOLDOWN, grey=DEPLETED, red=TRIGGERED. Updated each frame in renderTraps().
+- **Trap info popup**: Clicking a placed trap on the grid opens a centered info popup showing name, state, charges, damage dealt, triggers, kills. Depleted traps show a recharge button. All traps have a remove button.
+- **TrapUnlockManager design**: Default traps (spike_trap, alarm_trap) available from start. Research traps require Library + mana cost + research time. Condition traps unlock on heroesDefeated or waveReached thresholds. Research queue is FIFO, pauses without Library.
+- **Hero trap awareness**: Detection range = base (per type) + wave * 0.5. Peasant=0, Knight=1, Wizard=3, Thief=2, Rogue=4, Lord=2. Detection checks happen every movement update. Heroes re-pathfind to avoid detected traps. Only Rogues disarm (3s timer).
+- **ROGUE hero type**: New hero added to waves 4+. Stats: 55hp/8atk/5def/3spd. Unique DISARMING state lets them destroy traps. Counter-play: guard rooms, multiple traps, expendable traps as decoys.
+- **Save format v2**: Extends SaveData with optional `traps` field containing placedTraps, inventory, craftingQueue, unlocks, and comboStats. Backward-compatible — missing `traps` field is handled gracefully on load. Version bumped from 1 to 2.
+- **Trap sound mappings**: 6 new sound event mappings added to SoundManager: trap_trigger, trap_crafted, trap_placed, trap_destroyed, trap_alarm (reuses sfx_alarm), and combo.

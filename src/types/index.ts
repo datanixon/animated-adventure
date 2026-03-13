@@ -60,6 +60,7 @@ export enum HeroType {
   KNIGHT = 'KNIGHT',
   WIZARD = 'WIZARD',
   THIEF = 'THIEF',
+  ROGUE = 'ROGUE',
   LORD = 'LORD',
 }
 
@@ -68,6 +69,7 @@ export enum HeroState {
   MOVING = 'MOVING',
   FIGHTING = 'FIGHTING',
   DIGGING = 'DIGGING',
+  DISARMING = 'DISARMING',
   DEAD = 'DEAD',
 }
 
@@ -184,6 +186,9 @@ export const EVENTS = {
   GAME_LOST: 'game:lost',
   PLACEMENT_MODE: 'ui:placementMode',
   PLACEMENT_CANCEL: 'ui:placementCancel',
+  TRAP_PLACEMENT_MODE: 'ui:trapPlacementMode',
+  TRAP_PLACEMENT_CANCEL: 'ui:trapPlacementCancel',
+  TRAP_DIRECTION_SELECT: 'ui:trapDirectionSelect',
   TOAST: 'ui:toast',
   GRID_CHANGED: 'grid:changed',
   PAUSE_TOGGLE: 'game:pauseToggle',

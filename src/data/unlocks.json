@@ -1,0 +1,82 @@
+[
+  {
+    "trapId": "spike_trap",
+    "type": "default",
+    "description": "Available from the start."
+  },
+  {
+    "trapId": "alarm_trap",
+    "type": "default",
+    "description": "Available from the start."
+  },
+  {
+    "trapId": "poison_gas_trap",
+    "type": "research",
+    "researchTime": 30,
+    "manaCost": 50,
+    "description": "Research in Library to unlock."
+  },
+  {
+    "trapId": "dart_shooter",
+    "type": "research",
+    "researchTime": 25,
+    "manaCost": 40,
+    "description": "Research in Library to unlock."
+  },
+  {
+    "trapId": "freeze_trap",
+    "type": "research",
+    "researchTime": 40,
+    "manaCost": 80,
+    "description": "Research in Library to unlock."
+  },
+  {
+    "trapId": "fear_totem",
+    "type": "research",
+    "researchTime": 45,
+    "manaCost": 100,
+    "description": "Research in Library to unlock."
+  },
+  {
+    "trapId": "trapdoor",
+    "type": "condition",
+    "condition": "heroesDefeated",
+    "threshold": 10,
+    "description": "Defeat 10 heroes to unlock."
+  },
+  {
+    "trapId": "mimic_chest",
+    "type": "condition",
+    "condition": "heroesDefeated",
+    "threshold": 5,
+    "description": "Defeat 5 heroes to unlock."
+  },
+  {
+    "trapId": "lightning_pillar",
+    "type": "research",
+    "researchTime": 60,
+    "manaCost": 150,
+    "description": "Advanced research in Library."
+  },
+  {
+    "trapId": "lava_vent",
+    "type": "condition",
+    "condition": "waveReached",
+    "threshold": 3,
+    "description": "Survive to wave 3 to unlock."
+  },
+  {
+    "trapId": "boulder",
+    "type": "condition",
+    "condition": "waveReached",
+    "threshold": 4,
+    "description": "Survive to wave 4 to unlock."
+  },
+  {
+    "trapId": "soul_harvester",
+    "type": "research",
+    "researchTime": 90,
+    "manaCost": 250,
+    "description": "Ancient knowledge. Requires extensive Library research."
+  }
+]

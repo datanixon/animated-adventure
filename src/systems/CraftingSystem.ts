@@ -180,4 +180,9 @@ export class CraftingSystem {
   getAllDefinitions(): TrapDefinition[] {
     return this.trapDefinitions;
   }
+
+  /** Load crafting queue from save data */
+  loadQueue(queue: { trapId: string; remainingTime: number; totalTime: number }[]): void {
+    this.craftQueue = queue.map((q) => ({ ...q }));
+  }
 }

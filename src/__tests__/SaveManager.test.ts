@@ -22,7 +22,7 @@ function createTestSaveData(): SaveData {
     { state: TileState.EARTH, roomType: null, trapType: null, explored: false },
   ];
   return {
-    version: 1,
+    version: 2,
     timestamp: Date.now(),
     grid: { width: 2, height: 1, tiles },
     resources: { gold: 500, mana: 100 },
@@ -46,7 +46,7 @@ describe('SaveManager', () => {
       { state: TileState.DUG, roomType: null, trapType: null, explored: true },
     ];
     const data = sm.serialize(tiles, 1, 1, 500, 100, [], 0, 100, 180000, false);
-    expect(data.version).toBe(1);
+    expect(data.version).toBe(2);
     expect(data.resources.gold).toBe(500);
     expect(data.grid.tiles.length).toBe(1);
     expect(data.creatures.length).toBe(0);

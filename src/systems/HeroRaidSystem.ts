@@ -1,5 +1,7 @@
 import { HeroType, HeroState, GridCoord, CombatStats, TileState, EVENTS, WaveDefinition } from '../types';
 import { DungeonGrid } from './DungeonGrid';
+import { TrapManager } from './TrapManager';
+import { TrapState } from '../types/traps';
 import { manhattanDistance } from '../utils/gridUtils';
 import waveData from '../data/waves.json';
 
@@ -12,8 +14,25 @@ const HERO_STATS: Record<HeroType, CombatStats> = {
   [HeroType.KNIGHT]: { health: 80, maxHealth: 80, attack: 10, defense: 8, speed: 1 },
   [HeroType.WIZARD]: { health: 35, maxHealth: 35, attack: 15, defense: 2, speed: 2 },
   [HeroType.THIEF]: { health: 40, maxHealth: 40, attack: 6, defense: 3, speed: 4 },
+  [HeroType.ROGUE]: { health: 55, maxHealth: 55, attack: 8, defense: 5, speed: 3 },
   [HeroType.LORD]: { health: 120, maxHealth: 120, attack: 14, defense: 10, speed: 1 },
 };
+
+/** Trap detection range per hero type */
+const HERO_DETECTION_RANGE: Record<HeroType, number> = {
+  [HeroType.PEASANT]: 0,
+  [HeroType.KNIGHT]: 1,
+  [HeroType.WIZARD]: 3,
+  [HeroType.THIEF]: 2,
+  [HeroType.ROGUE]: 4,
+  [HeroType.LORD]: 2,
+};
+
+/** Disarm duration for rogues (ms) */
+const DISARM_DURATION = 3000;
+
+/** Wave-based detection range bonus per wave */
+const DETECTION_RANGE_PER_WAVE = 0.5;
 
 /** Time before first raid (ms) */
 const FIRST_RAID_DELAY = 180000;
@@ -41,6 +60,8 @@ export interface HeroInstance {
   pathIndex: number;
   moveProgress: number;
   digTimer: number;
+  disarmTimer: number;
+  disarmTarget: string | null;
   xp: number;
 }
 
@@ -52,6 +73,7 @@ export class HeroRaidSystem {
   private heroes: HeroInstance[];
   private dungeonGrid: DungeonGrid;
   private eventEmitter: Phaser.Events.EventEmitter;
+  private trapManager: TrapManager | null = null;
   private waveDefinitions: WaveDefinition[];
   private currentWave: number;
   private nextRaidTimer: number;
@@ -73,6 +95,17 @@ export class HeroRaidSystem {
     this.heartHP = HEART_MAX_HP;
     this.heartMaxHP = HEART_MAX_HP;
     this.gameOver = false;
+  }
+
+  /** Set trap manager reference */
+  setTrapManager(trapManager: TrapManager): void {
+    this.trapManager = trapManager;
+  }
+
+  /** Get hero detection range (base + wave scaling) */
+  getDetectionRange(hero: HeroInstance): number {
+    const base = HERO_DETECTION_RANGE[hero.type] ?? 0;
+    return base + Math.floor(this.currentWave * DETECTION_RANGE_PER_WAVE);
   }
 
   /** Get heart HP */
@@ -126,6 +159,8 @@ export class HeroRaidSystem {
       pathIndex: 0,
       moveProgress: 0,
       digTimer: 0,
+      disarmTimer: 0,
+      disarmTarget: null,
       xp: 0,
     };
 
@@ -229,6 +264,10 @@ export class HeroRaidSystem {
       if (hero.state === HeroState.FIGHTING) {
         continue;
       }
+      if (hero.state === HeroState.DISARMING) {
+        this.updateDisarming(hero, delta);
+        continue;
+      }
       this.updateHeroMovement(hero, delta);
     }
 
@@ -302,6 +341,72 @@ export class HeroRaidSystem {
     };
   }
 
+  /** Rogue disarming logic */
+  private updateDisarming(hero: HeroInstance, delta: number): void {
+    hero.disarmTimer -= delta;
+    if (hero.disarmTimer <= 0) {
+      // Disarm complete — remove the trap
+      if (hero.disarmTarget && this.trapManager) {
+        this.trapManager.removeTrap(hero.disarmTarget);
+        this.eventEmitter.emit(EVENTS.TOAST, 'A rogue disarmed a trap!');
+      }
+      hero.state = HeroState.MOVING;
+      hero.disarmTarget = null;
+      // Re-pathfind
+      const heartPos = this.dungeonGrid.getHeartPosition();
+      hero.path = this.dungeonGrid.pathfind(hero.position, heartPos);
+      hero.pathIndex = 0;
+      hero.moveProgress = 0;
+    }
+  }
+
+  /** Check for nearby traps and react */
+  private checkTrapAwareness(hero: HeroInstance): boolean {
+    if (!this.trapManager) return false;
+
+    const detectionRange = this.getDetectionRange(hero);
+    if (detectionRange <= 0) return false;
+
+    // Find traps in detection range
+    const traps = this.trapManager.getTraps();
+    for (const trap of traps) {
+      if (trap.state !== TrapState.READY) continue;
+      const dist = manhattanDistance(hero.position, trap.position);
+      if (dist > detectionRange) continue;
+
+      // Rogue: attempt to disarm
+      if (hero.type === HeroType.ROGUE && dist <= 1) {
+        hero.state = HeroState.DISARMING;
+        hero.disarmTimer = DISARM_DURATION;
+        hero.disarmTarget = trap.id;
+        return true;
+      }
+
+      // Other heroes: try to avoid trap by re-pathfinding
+      // We mark the path as needing recalculation to avoid trapped tiles
+      if (this.isOnPath(hero, trap.position)) {
+        // Re-pathfind avoiding this trap tile
+        const heartPos = this.dungeonGrid.getHeartPosition();
+        hero.path = this.dungeonGrid.pathfind(hero.position, heartPos);
+        hero.pathIndex = 0;
+        hero.moveProgress = 0;
+        return false; // Continue moving on new path
+      }
+    }
+
+    return false;
+  }
+
+  /** Check if a position is on the hero's current path ahead */
+  private isOnPath(hero: HeroInstance, pos: GridCoord): boolean {
+    for (let i = hero.pathIndex; i < hero.path.length; i++) {
+      if (hero.path[i].col === pos.col && hero.path[i].row === pos.row) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private updateHeroMovement(hero: HeroInstance, delta: number): void {
     if (hero.state === HeroState.DIGGING) {
       hero.digTimer -= delta;
@@ -326,6 +431,9 @@ export class HeroRaidSystem {
       this.eventEmitter.emit(EVENTS.HERO_DEFEATED, hero);
       return;
     }
+
+    // Check trap awareness (may switch to DISARMING for rogues)
+    if (this.checkTrapAwareness(hero)) return;
 
     if (hero.path.length === 0 || hero.pathIndex >= hero.path.length) {
       // Re-pathfind to heart
