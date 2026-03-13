@@ -1,0 +1,42 @@
+[
+  {
+    "type": "IMP",
+    "name": "Imp",
+    "stats": { "health": 20, "maxHealth": 20, "attack": 2, "defense": 1, "speed": 3 },
+    "attractedBy": "LAIR",
+    "salary": 0,
+    "description": "Basic worker creature. Digs tunnels and claims tiles. Free to maintain."
+  },
+  {
+    "type": "GOBLIN",
+    "name": "Goblin",
+    "stats": { "health": 40, "maxHealth": 40, "attack": 5, "defense": 3, "speed": 2 },
+    "attractedBy": "LAIR",
+    "salary": 50,
+    "description": "Cheap fighter. Not very strong but comes in numbers."
+  },
+  {
+    "type": "TROLL",
+    "name": "Troll",
+    "stats": { "health": 80, "maxHealth": 80, "attack": 8, "defense": 6, "speed": 1 },
+    "attractedBy": "HATCHERY",
+    "salary": 100,
+    "description": "Tough brute. Slow but hits hard and can take a beating."
+  },
+  {
+    "type": "WARLOCK",
+    "name": "Warlock",
+    "stats": { "health": 30, "maxHealth": 30, "attack": 12, "defense": 2, "speed": 2 },
+    "attractedBy": "LIBRARY",
+    "salary": 150,
+    "description": "Powerful spellcaster. High damage but fragile."
+  },
+  {
+    "type": "DARK_ELF",
+    "name": "Dark Elf",
+    "stats": { "health": 50, "maxHealth": 50, "attack": 7, "defense": 4, "speed": 3 },
+    "attractedBy": "TRAINING_ROOM",
+    "salary": 120,
+    "description": "Fast and versatile. Good all-around fighter."
+  }
+]

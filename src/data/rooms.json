@@ -1,0 +1,50 @@
+[
+  {
+    "type": "TREASURY",
+    "name": "Treasury",
+    "cost": 100,
+    "size": { "width": 3, "height": 3 },
+    "attractsCreature": null,
+    "description": "Stores gold. Required to hold your dungeon's wealth."
+  },
+  {
+    "type": "LAIR",
+    "name": "Lair",
+    "cost": 150,
+    "size": { "width": 3, "height": 3 },
+    "attractsCreature": "GOBLIN",
+    "description": "Creatures sleep here. Each creature claims a lair tile."
+  },
+  {
+    "type": "HATCHERY",
+    "name": "Hatchery",
+    "cost": 200,
+    "size": { "width": 3, "height": 3 },
+    "attractsCreature": "TROLL",
+    "description": "Produces food for your creatures. Chickens roam freely."
+  },
+  {
+    "type": "LIBRARY",
+    "name": "Library",
+    "cost": 300,
+    "size": { "width": 3, "height": 3 },
+    "attractsCreature": "WARLOCK",
+    "description": "Warlocks research spells here. Unlocks new abilities."
+  },
+  {
+    "type": "TRAINING_ROOM",
+    "name": "Training Room",
+    "cost": 250,
+    "size": { "width": 3, "height": 3 },
+    "attractsCreature": "DARK_ELF",
+    "description": "Creatures train here to level up their combat stats."
+  },
+  {
+    "type": "WORKSHOP",
+    "name": "Workshop",
+    "cost": 200,
+    "size": { "width": 3, "height": 3 },
+    "attractsCreature": null,
+    "description": "Trolls manufacture traps and doors here."
+  }
+]
