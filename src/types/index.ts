@@ -51,6 +51,7 @@ export enum CreatureType {
   TROLL = 'TROLL',
   WARLOCK = 'WARLOCK',
   DARK_ELF = 'DARK_ELF',
+  TINKERER = 'TINKERER',
 }
 
 /** Hero type identifiers */

@@ -62,11 +62,11 @@
   {
     "type": "WORKSHOP",
     "name": "Workshop",
-    "cost": 200,
+    "cost": 800,
     "size": { "width": 3, "height": 3 },
-    "minSize": { "width": 2, "height": 2 },
-    "attractsCreature": null,
-    "description": "Trolls manufacture traps and doors here.",
+    "minSize": { "width": 3, "height": 3 },
+    "attractsCreature": "TINKERER",
+    "description": "Tinkerers craft traps here. More tinkerers = faster crafting.",
     "color": "#886644"
   },
   {

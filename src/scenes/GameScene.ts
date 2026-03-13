@@ -7,6 +7,9 @@ import { CombatSystem } from '../systems/CombatSystem';
 import { HeroRaidSystem } from '../systems/HeroRaidSystem';
 import { SoundManager } from '../systems/SoundManager';
 import { SaveManager, SaveData } from '../systems/SaveManager';
+import { TrapManager } from '../systems/TrapManager';
+import { TrapComboSystem } from '../systems/TrapComboSystem';
+import { CraftingSystem } from '../systems/CraftingSystem';
 import { TileState, RoomType, ResourceType, CreatureType, EVENTS } from '../types';
 import { TILE_SIZE, pixelToGrid, gridToPixel } from '../utils/gridUtils';
 
@@ -43,6 +46,9 @@ export class GameScene extends Phaser.Scene {
   private heroRaidSystem!: HeroRaidSystem;
   private soundManager!: SoundManager;
   private saveManager!: SaveManager;
+  private trapManager!: TrapManager;
+  private trapComboSystem!: TrapComboSystem;
+  private craftingSystem!: CraftingSystem;
   private paused: boolean = false;
 
   /** Pre-allocated tile sprite pool for rendering */
@@ -86,8 +92,21 @@ export class GameScene extends Phaser.Scene {
     this.combatSystem = new CombatSystem(this.eventBus);
     this.heroRaidSystem = new HeroRaidSystem(this.dungeonGrid, this.eventBus);
 
+    // Initialize trap system
+    this.trapManager = new TrapManager(this.dungeonGrid, this.resourceManager, this.eventBus);
+
     // Wire combat system to creature/hero systems
     this.combatSystem.setSystems(this.creatureManager, this.heroRaidSystem);
+
+    // Wire trap system to creature/hero systems
+    this.trapManager.setSystems(this.heroRaidSystem, this.creatureManager);
+
+    // Initialize combo detection (event-driven, no per-frame update)
+    this.trapComboSystem = new TrapComboSystem(this.eventBus);
+
+    // Initialize crafting system
+    this.craftingSystem = new CraftingSystem(this.resourceManager, this.dungeonGrid, this.eventBus);
+    this.craftingSystem.setSystems(this.trapManager, this.creatureManager);
 
     // Initialize sound system
     this.soundManager = new SoundManager(this, this.eventBus);
@@ -104,6 +123,9 @@ export class GameScene extends Phaser.Scene {
     this.registry.set('heroRaidSystem', this.heroRaidSystem);
     this.registry.set('soundManager', this.soundManager);
     this.registry.set('saveManager', this.saveManager);
+    this.registry.set('trapManager', this.trapManager);
+    this.registry.set('trapComboSystem', this.trapComboSystem);
+    this.registry.set('craftingSystem', this.craftingSystem);
 
     // Camera setup
     const worldWidth = this.dungeonGrid.width * TILE_SIZE;
@@ -380,6 +402,8 @@ export class GameScene extends Phaser.Scene {
     this.creatureManager.update(time, delta);
     this.combatSystem.update(time, delta);
     this.heroRaidSystem.update(time, delta);
+    this.trapManager.update(time, delta);
+    this.craftingSystem.update(time, delta);
 
     // Auto-save
     this.saveManager.updateAutoSave(delta, () => this.createSaveData());

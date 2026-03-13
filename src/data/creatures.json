@@ -38,5 +38,13 @@
     "attractedBy": "TRAINING_ROOM",
     "salary": 120,
     "description": "Fast and versatile. Good all-around fighter."
+  },
+  {
+    "type": "TINKERER",
+    "name": "Tinkerer",
+    "stats": { "health": 40, "maxHealth": 40, "attack": 5, "defense": 3, "speed": 2 },
+    "attractedBy": "WORKSHOP",
+    "salary": 80,
+    "description": "Crafty engineer. Builds traps faster. Avoids combat when possible."
   }
 ]

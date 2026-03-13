@@ -61,6 +61,9 @@ Browser-based dungeon management sim inspired by Dungeon Keeper, built with Phas
 - **ResourceManager** (`src/systems/ResourceManager.ts`): Tracks gold and mana. Provides `earn(type, amount, source)` and `spend(type, amount, purpose)` with event emission for UI updates.
 - **CombatSystem** (`src/systems/CombatSystem.ts`): Auto-detects creatures and heroes within range every 500ms. Creates 1v1 combat pairings. Resolves combat rounds on a timer using damage formula: `attack * (1 - defense/(defense+50)) + random(-2, +2)`. Awards XP on kills. Guard room creatures have extended engagement range.
 - **HeroRaidSystem** (`src/systems/HeroRaidSystem.ts`): Spawns hero waves on a timer (first at 3 min, then every 2-4 min). 30-second warning before each raid. Heroes pathfind to dungeon heart; dig through earth tiles (3s/tile) if path is blocked. Dungeon heart has HP (100). Waves scale by 15%/wave beyond defined waves. Every 5th wave includes a 3x-stats hero leader. Emits game:lost on heart destruction.
+- **TrapManager** (`src/systems/TrapManager.ts`): Manages trap lifecycle — placement validation (floor/wall/deployable/special), trigger detection (STEP/PROXIMITY/TIMED/MANUAL/INTERACT/PASSIVE), damage application with AoE, active effects (DOT/slow/freeze/fear/teleport/chain/alert), friendly fire, recharging. Uses spatial trapGrid for O(1) lookup. 12 trap types across 4 categories defined in `src/data/traps.json`.
+- **TrapComboSystem** (`src/systems/TrapComboSystem.ts`): Event-driven combo detection. Maintains a ring buffer of recent trap triggers. On each trigger, scans 8 combo definitions from `src/data/combos.json` for matches based on required traps, time windows, and target conditions. Emits `combo:triggered` with bonus effects.
+- **CraftingSystem** (`src/systems/CraftingSystem.ts`): FIFO crafting queue processed by Tinkerer creatures in Workshops. Craft speed scales with active tinkerers: `baseCraftTime / (1 + 0.3 × tinkererCount)`. No-workshop penalty: 3× craft time. Crafted traps go to trap inventory. Max 5 queue items per Workshop.
 
 ## Creature AI State Machine
 
@@ -148,9 +151,10 @@ Needs: hunger +1/s, tiredness +0.5/s. Thresholds at 60. Happiness drops without 
 
 All core gameplay systems are implemented and functional:
 - **Grid & Rooms**: 50x50 grid with 8 room types, multi-tile placement, sell for 50% refund
-- **Creature AI**: 8-state AI with needs system, XP/leveling, payday, spawn timers
+- **Creature AI**: 8-state AI with needs system, XP/leveling, payday, spawn timers (6 creature types including Tinkerer)
 - **Combat**: Auto-detection, 1v1 pairings, damage formula with defense diminishing returns
 - **Hero Raids**: Wave timer, pathfinding heroes, dungeon heart HP, wave scaling
+- **Trap System**: 12 trap types (4 categories), placement validation, 6 trigger types, active effects (DOT/slow/freeze/fear/teleport/chain), friendly fire, recharging, combo detection (8 combos), Workshop crafting queue with Tinkerer speed bonuses
 - **Infrastructure**: A* path caching with request batching, event-driven sound system, save/load with localStorage and pause menu, 47 Vitest unit tests
 
 ## Implementation Decisions
@@ -175,3 +179,12 @@ All core gameplay systems are implemented and functional:
 - **Auto-save to slot 0**: Slot 0 is the auto-save slot, updated every 60 seconds during gameplay. Slots 1-2 are for manual saves.
 - **Pause menu uses ESC toggle**: ESC key opens/closes the pause menu. When paused, all system updates are skipped but camera movement still works. If in placement mode, first ESC cancels placement, second opens pause menu.
 - **Tests mock Phaser.Events.EventEmitter**: A minimal MockEventEmitter implements on/emit/off, cast as Phaser's type. This avoids importing Phaser in test environment while maintaining type safety.
+- **Traps are a separate spatial layer, not tile state**: Traps don't modify TileData.state — they use a parallel `trapGrid[]` array. This keeps the dungeon grid simple and avoids conflicts with room placement. Floor/deployable/special traps go on DUG tiles; wall traps go on REINFORCED tiles.
+- **Trap charges: -1 means unlimited**: Lava vents, alarm traps, mimic chests, and soul harvesters have infinite charges. Single-use traps (trapdoor, boulder) are DESTROYED after triggering. Multi-charge traps become DEPLETED and can be recharged for gold.
+- **TrapComboSystem is purely event-driven**: No per-frame update. It subscribes to `trap:triggered` events and maintains a ring buffer of recent triggers. Combo detection runs on each new trigger, checking all 8 combo definitions against the buffer.
+- **CraftingSystem uses FIFO queue**: Only the first item in the queue is processed each frame. Multiple Workshops increase max queue size (5 per workshop). Tinkerers reduce craft time by 30% each via `1 / (1 + 0.3 × count)`. Without a Workshop, crafting still works at 3× time with a penalty warning.
+- **Tinkerer creature flees early**: Tinkerers are engineers, not fighters. The spec says they flee at 75% HP (vs normal 25%). This is not yet implemented as a separate flee threshold per creature type — noted as a future enhancement. Currently uses the global 25% threshold.
+- **Boulder rolls in a straight line**: On trigger, the boulder checks tiles in its facing direction until hitting a wall (EARTH/REINFORCED). All enemies (and friendlies, since friendlyFire=true) in the path take damage.
+- **Soul Harvester tracks recent kills**: Uses a timestamp array of nearby kills. When kills in a time window meet the threshold, it spawns an IMP as a placeholder for the "ghost creature" concept. The spawn type could be upgraded to a proper ghost entity later.
+- **Combo bonus effects are emitted but not all applied**: The combo system emits `combo:triggered` events with bonus data. Some bonuses (like damageMultiplier) require the damage to be re-applied retroactively — this is tracked in the event but actual damage modification is deferred to a future UI/integration pass.
+- **Workshop cost increased to 800g**: Spec called for this. The Workshop now attracts TINKERER creature type (new) instead of being generic.

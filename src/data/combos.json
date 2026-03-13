@@ -1,0 +1,94 @@
+[
+  {
+    "id": "frozen_spikes",
+    "name": "Frozen Spikes",
+    "requiredTraps": ["freeze_trap", "spike_trap"],
+    "timeWindow": 3,
+    "targetMatch": "same",
+    "bonusEffects": [
+      { "type": "damageMultiplier", "value": 2.0, "appliesTo": "spike_trap" }
+    ],
+    "description": "Frozen enemies shatter on spikes for double damage."
+  },
+  {
+    "id": "poison_corridor",
+    "name": "Poison Corridor",
+    "requiredTraps": ["poison_gas_trap", "poison_gas_trap"],
+    "timeWindow": 2,
+    "targetMatch": "any",
+    "bonusEffects": [
+      { "type": "damageMultiplier", "value": 1.5, "appliesTo": "poison_gas_trap" },
+      { "type": "aoeMultiplier", "value": 2.0, "appliesTo": "poison_gas_trap" },
+      { "type": "durationExtend", "value": 10, "appliesTo": "poison_gas_trap" }
+    ],
+    "description": "Poison clouds merge into a deadly corridor of gas."
+  },
+  {
+    "id": "killbox",
+    "name": "Killbox",
+    "requiredTraps": ["any", "any", "any"],
+    "timeWindow": 4,
+    "targetMatch": "same",
+    "bonusEffects": [
+      { "type": "vulnerabilityDebuff", "value": 0.25, "duration": 8 }
+    ],
+    "description": "Multiple trap types overwhelm the target. +25% damage from all sources."
+  },
+  {
+    "id": "pinball",
+    "name": "Pinball",
+    "requiredTraps": ["fear_totem", "boulder"],
+    "timeWindow": 5,
+    "targetMatch": "same",
+    "bonusEffects": [
+      { "type": "boulderPierce", "value": 1 }
+    ],
+    "description": "Boulder keeps rolling through feared targets instead of stopping."
+  },
+  {
+    "id": "chain_reaction",
+    "name": "Chain Reaction",
+    "requiredTraps": ["lightning_pillar", "lava_vent"],
+    "timeWindow": 3,
+    "targetMatch": "any",
+    "bonusEffects": [
+      { "type": "damageMultiplier", "value": 1.5, "appliesTo": "lightning_pillar" },
+      { "type": "immediateErupt", "appliesTo": "lava_vent" }
+    ],
+    "description": "Lightning supercharges lava, causing an immediate eruption at +50% damage."
+  },
+  {
+    "id": "soul_harvest_combo",
+    "name": "Soul Harvest Combo",
+    "requiredTraps": ["soul_harvester"],
+    "timeWindow": 0,
+    "targetMatch": "trapKill",
+    "bonusEffects": [
+      { "type": "resourceMultiplier", "value": 2.0, "appliesTo": "soul_harvester" },
+      { "type": "guaranteedSpawn", "appliesTo": "soul_harvester" }
+    ],
+    "description": "Trap kills fuel the Soul Harvester for double mana and guaranteed ghost spawn."
+  },
+  {
+    "id": "alarm_ambush",
+    "name": "Alarm Ambush",
+    "requiredTraps": ["alarm_trap"],
+    "timeWindow": 5,
+    "targetMatch": "creatureAttack",
+    "bonusEffects": [
+      { "type": "creatureBuff", "damageMultiplier": 1.2, "speedMultiplier": 1.2, "duration": 10 }
+    ],
+    "description": "Creatures responding to an alarm fight with fury. +20% damage and speed."
+  },
+  {
+    "id": "the_gauntlet",
+    "name": "The Gauntlet",
+    "requiredTraps": ["any", "any", "any", "any", "any"],
+    "timeWindow": 30,
+    "targetMatch": "same",
+    "bonusEffects": [
+      { "type": "rechargeAll", "value": 1 }
+    ],
+    "description": "A hero survives 5+ traps in one corridor? All those traps recharge 1 charge."
+  }
+]
