@@ -1,4 +1,4 @@
-import { GridCoord, TileState, ResourceType, EVENTS } from '../types';
+import { GridCoord, TileState, ResourceType, CreatureType, EVENTS } from '../types';
 import {
   TrapDefinition,
   TrapInstance,
@@ -15,6 +15,29 @@ import { HeroRaidSystem, HeroInstance } from './HeroRaidSystem';
 import { CreatureManager, CreatureInstance } from './CreatureManager';
 import { manhattanDistance } from '../utils/gridUtils';
 import trapData from '../data/traps.json';
+
+/** Shape of combo:triggered event from TrapComboSystem */
+interface ComboTriggeredEvent {
+  comboId: string;
+  comboName: string;
+  bonusEffects: ComboBonus[];
+  triggerEvent: {
+    trapId: string;
+    trapType: string;
+    position: GridCoord;
+    targets: string[];
+    damage: number;
+  };
+}
+
+interface ComboBonus {
+  type: string;
+  value?: number;
+  appliesTo?: string;
+  duration?: number;
+  damageMultiplier?: number;
+  speedMultiplier?: number;
+}
 
 /** Unique ID counter for trap instances */
 let nextTrapId = 0;
@@ -65,6 +88,11 @@ export class TrapManager {
     // Subscribe to passive events
     this.eventEmitter.on(EVENTS.HERO_DEFEATED, (hero: HeroInstance) => {
       this.onEnemyDied(hero.position);
+    });
+
+    // Subscribe to combo events to apply bonus effects
+    this.eventEmitter.on(TRAP_EVENTS.COMBO_TRIGGERED, (event: ComboTriggeredEvent) => {
+      this.handleComboBonus(event);
     });
   }
 
@@ -337,8 +365,15 @@ export class TrapManager {
 
     for (const target of allTargets) {
       if (def.damage > 0) {
-        this.heroRaidSystem.applyDamage(target.id, def.damage);
-        totalDamage += def.damage;
+        // Check for vulnerability debuff — increases damage taken
+        const vulnEffect = this.activeEffects.find(
+          (e) => e.effectType === 'vulnerability' && e.targetEntityId === target.id,
+        );
+        const finalDamage = vulnEffect
+          ? Math.round(def.damage * (1 + vulnEffect.tickValue))
+          : def.damage;
+        this.heroRaidSystem.applyDamage(target.id, finalDamage);
+        totalDamage += finalDamage;
 
         if (target.stats.health <= 0) {
           trap.killCount++;
@@ -705,7 +740,7 @@ export class TrapManager {
               );
               if (nearbyWalkable.length > 0) {
                 const spawnPos = nearbyWalkable[Math.floor(Math.random() * nearbyWalkable.length)];
-                this.creatureManager.spawnCreature('IMP' as never, spawnPos);
+                this.creatureManager.spawnCreature(CreatureType.GHOST, spawnPos);
                 this.eventEmitter.emit(EVENTS.TOAST, 'Soul Harvester: Ghost creature spawned!');
               }
               // Clear kill timestamps to prevent re-triggering
@@ -723,6 +758,139 @@ export class TrapManager {
           targets: [],
           damage: 0,
         });
+      }
+    }
+  }
+
+  // ==================== COMBO BONUS APPLICATION ====================
+
+  private handleComboBonus(event: ComboTriggeredEvent): void {
+    const { bonusEffects, triggerEvent } = event;
+
+    for (const bonus of bonusEffects) {
+      switch (bonus.type) {
+        case 'damageMultiplier': {
+          // Apply bonus damage to the trigger targets retroactively
+          const mult = bonus.value ?? 1;
+          if (mult > 1 && triggerEvent.damage > 0) {
+            const bonusDamage = Math.round(triggerEvent.damage * (mult - 1));
+            for (const targetId of triggerEvent.targets) {
+              this.heroRaidSystem.applyDamage(targetId, bonusDamage);
+            }
+          }
+          break;
+        }
+
+        case 'durationExtend': {
+          // Extend active effects from the triggering trap on its targets
+          const extraDuration = bonus.value ?? 0;
+          for (const targetId of triggerEvent.targets) {
+            for (const effect of this.activeEffects) {
+              if (effect.targetEntityId === targetId && effect.sourceTrapId === triggerEvent.trapId) {
+                effect.remainingDuration += extraDuration;
+              }
+            }
+          }
+          break;
+        }
+
+        case 'vulnerabilityDebuff': {
+          // Apply vulnerability effect to targets — increases damage taken
+          const value = bonus.value ?? 0.25;
+          const duration = bonus.duration ?? 8;
+          for (const targetId of triggerEvent.targets) {
+            this.addActiveEffect(triggerEvent.trapId, 'vulnerability', targetId, duration, value);
+          }
+          break;
+        }
+
+        case 'creatureBuff': {
+          // Emit creature:buff event for CreatureManager to handle
+          this.eventEmitter.emit('creature:buff', {
+            position: triggerEvent.position,
+            damageMultiplier: bonus.damageMultiplier ?? 1,
+            speedMultiplier: bonus.speedMultiplier ?? 1,
+            duration: bonus.duration ?? 10,
+          });
+          break;
+        }
+
+        case 'rechargeAll': {
+          // Recharge all traps that triggered on the same target recently
+          const rechargeAmount = bonus.value ?? 1;
+          for (const trap of this.traps) {
+            if (trap.state === TrapState.DEPLETED || trap.state === TrapState.COOLDOWN) {
+              const def = this.getDefinition(trap.definitionId);
+              if (def && def.maxCharges !== -1) {
+                trap.currentCharges = Math.min(
+                  trap.currentCharges + rechargeAmount,
+                  def.maxCharges,
+                );
+                if (trap.state === TrapState.DEPLETED && trap.currentCharges > 0) {
+                  trap.state = TrapState.READY;
+                  trap.cooldownRemaining = 0;
+                }
+              }
+            }
+          }
+          break;
+        }
+
+        case 'resourceMultiplier': {
+          // Apply bonus resource earn for soul harvester
+          const mult = bonus.value ?? 1;
+          if (mult > 1) {
+            // Find the soul harvester trap and its recent resource gains
+            const trap = this.traps.find((t) => t.id === triggerEvent.trapId);
+            if (trap) {
+              const def = this.getDefinition(trap.definitionId);
+              if (def) {
+                for (const effect of def.effects) {
+                  if (effect.type === 'resourceGain' && effect.amount && effect.resourceType) {
+                    const resType = effect.resourceType === 'MANA' ? ResourceType.MANA : ResourceType.GOLD;
+                    const bonusAmount = Math.round(effect.amount * (mult - 1));
+                    this.resourceManager.earn(resType, bonusAmount, `combo:${event.comboId}`);
+                  }
+                }
+              }
+            }
+          }
+          break;
+        }
+
+        case 'guaranteedSpawn': {
+          // Spawn a ghost at the trap position
+          if (this.creatureManager) {
+            const walkable = this.dungeonGrid.findWalkableTiles();
+            const nearby = walkable.filter(
+              (t) => manhattanDistance(t, triggerEvent.position) <= 3,
+            );
+            if (nearby.length > 0) {
+              const spawnPos = nearby[Math.floor(Math.random() * nearby.length)];
+              this.creatureManager.spawnCreature(CreatureType.GHOST, spawnPos);
+              this.eventEmitter.emit(EVENTS.TOAST, 'Combo: Ghost spawned!');
+            }
+          }
+          break;
+        }
+
+        case 'immediateErupt': {
+          // Find nearby lava_vent traps and reset their timedAccumulator to trigger
+          for (const trap of this.traps) {
+            if (trap.definitionId === 'lava_vent' && trap.state === TrapState.READY) {
+              const def = this.getDefinition(trap.definitionId);
+              if (def) {
+                // Reset accumulator to trigger on next update
+                trap.timedAccumulator = def.cooldown;
+              }
+            }
+          }
+          break;
+        }
+
+        // boulderPierce and aoeMultiplier: architectural changes deferred
+        default:
+          break;
       }
     }
   }

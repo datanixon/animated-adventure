@@ -146,6 +146,13 @@ describe('TrapManager', () => {
     expect(trapManager.rechargeTrap(trap.id)).toBe(false);
   });
 
+  it('soul_harvester definition exists and is a PASSIVE trap', () => {
+    const def = trapManager.getDefinition('soul_harvester');
+    expect(def).toBeDefined();
+    expect(def!.triggerType).toBe('PASSIVE');
+    expect(def!.effects.some((e) => e.type === 'spawn')).toBe(true);
+  });
+
   it('loadState() restores trap state', () => {
     trapManager.loadState({
       placedTraps: [

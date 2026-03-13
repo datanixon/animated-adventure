@@ -144,7 +144,7 @@ Needs: hunger +1/s, tiredness +0.5/s. Thresholds at 60. Happiness drops without 
 - **Room placement**: Multi-tile rooms place their full `minSize` footprint from the origin tile. All tiles must be DUG state.
 - **Save/Load**: SaveManager serializes game state to localStorage with 3 save slots. Auto-save every 60s to slot 0. Pause menu (ESC) provides Save/Load/Quit options.
 - **Sound**: SoundManager wraps Phaser audio with event-driven sound effects. No-op when audio files aren't loaded. Mute toggle in UIScene. Drop audio files into public/assets/audio/ and load in BootScene.
-- **Tests**: Vitest configured with 90 tests across 10 test files covering DungeonGrid, pathfinding, ResourceManager, CreatureManager, CombatSystem, SaveManager, TrapManager, TrapComboSystem, CraftingSystem, and TrapUnlockManager.
+- **Tests**: Vitest configured with 94 tests across 10 test files covering DungeonGrid, pathfinding, ResourceManager, CreatureManager, CombatSystem, SaveManager, TrapManager, TrapComboSystem, CraftingSystem, and TrapUnlockManager.
 - **Phaser physics**: Arcade physics is enabled in config but not currently used. It's there for future creature/hero movement if needed.
 - **Single-player only**: No multiplayer or networking considerations.
 
@@ -152,11 +152,11 @@ Needs: hunger +1/s, tiredness +0.5/s. Thresholds at 60. Happiness drops without 
 
 All core gameplay systems are implemented and functional:
 - **Grid & Rooms**: 50x50 grid with 8 room types, multi-tile placement, sell for 50% refund
-- **Creature AI**: 8-state AI with needs system, XP/leveling, payday, spawn timers (6 creature types including Tinkerer)
+- **Creature AI**: 8-state AI with needs system, XP/leveling, payday, spawn timers (7 creature types including Tinkerer and Ghost)
 - **Combat**: Auto-detection, 1v1 pairings, damage formula with defense diminishing returns
 - **Hero Raids**: Wave timer, pathfinding heroes, dungeon heart HP, wave scaling
 - **Trap System**: 12 trap types (4 categories), placement validation, 6 trigger types, active effects (DOT/slow/freeze/fear/teleport/chain), friendly fire, recharging, combo detection (8 combos), Workshop crafting queue with Tinkerer speed bonuses. Full UI with tab toggle (Rooms/Traps), category-organized trap panel, crafting queue display, placement mode with range preview, direction selectors for wall/boulder traps, placed trap info popups with recharge/remove, visual indicators on grid, combo popups. Trap unlock progression (default/research/condition). Research via Library. Hero trap awareness AI with ROGUE hero disarming. Save/load integration for all trap state.
-- **Infrastructure**: A* path caching with request batching, event-driven sound system (including trap sounds), save/load with localStorage and pause menu (version 2 format with traps), 90 Vitest unit tests across 10 files
+- **Infrastructure**: A* path caching with request batching, event-driven sound system (including trap sounds), save/load with localStorage and pause menu (version 2 format with traps), 94 Vitest unit tests across 10 files
 
 ## Implementation Decisions
 
@@ -184,10 +184,11 @@ All core gameplay systems are implemented and functional:
 - **Trap charges: -1 means unlimited**: Lava vents, alarm traps, mimic chests, and soul harvesters have infinite charges. Single-use traps (trapdoor, boulder) are DESTROYED after triggering. Multi-charge traps become DEPLETED and can be recharged for gold.
 - **TrapComboSystem is purely event-driven**: No per-frame update. It subscribes to `trap:triggered` events and maintains a ring buffer of recent triggers. Combo detection runs on each new trigger, checking all 8 combo definitions against the buffer.
 - **CraftingSystem uses FIFO queue**: Only the first item in the queue is processed each frame. Multiple Workshops increase max queue size (5 per workshop). Tinkerers reduce craft time by 30% each via `1 / (1 + 0.3 × count)`. Without a Workshop, crafting still works at 3× time with a penalty warning.
-- **Tinkerer creature flees early**: Tinkerers are engineers, not fighters. The spec says they flee at 75% HP (vs normal 25%). This is not yet implemented as a separate flee threshold per creature type — noted as a future enhancement. Currently uses the global 25% threshold.
+- **Tinkerer creature flees early**: Tinkerers are engineers, not fighters. They flee at 75% HP (vs normal 25%). Implemented via per-creature `fleeThreshold` field in creatures.json, looked up in `CreatureManager.applyDamage()`.
 - **Boulder rolls in a straight line**: On trigger, the boulder checks tiles in its facing direction until hitting a wall (EARTH/REINFORCED). All enemies (and friendlies, since friendlyFire=true) in the path take damage.
-- **Soul Harvester tracks recent kills**: Uses a timestamp array of nearby kills. When kills in a time window meet the threshold, it spawns an IMP as a placeholder for the "ghost creature" concept. The spawn type could be upgraded to a proper ghost entity later.
-- **Combo bonus effects are emitted but not all applied**: The combo system emits `combo:triggered` events with bonus data. Some bonuses (like damageMultiplier) require the damage to be re-applied retroactively — this is tracked in the event but actual damage modification is deferred to a future UI/integration pass.
+- **Soul Harvester tracks recent kills**: Uses a timestamp array of nearby kills. When kills in a time window meet the threshold, it spawns a GHOST creature. Ghost is a proper creature type (30hp/12atk/2def/3spd, salary 0, attractedBy null).
+- **Combo bonus effects are applied**: TrapManager subscribes to `combo:triggered` events and applies bonuses: damageMultiplier (retroactive bonus damage), durationExtend (extends active effects), vulnerabilityDebuff (new effect type increasing damage taken), creatureBuff (emits creature:buff for temporary stat boosts), rechargeAll (restores charges on depleted traps), resourceMultiplier (bonus mana for soul harvester), guaranteedSpawn (spawns ghost), immediateErupt (triggers lava vents). Vulnerability check integrated into triggerTrap damage calculation.
+- **Hero INTERACT trap seeking**: THIEF and ROGUE heroes are attracted to INTERACT traps (e.g. mimic chest). When detected in range, they pathfind toward the trap instead of the dungeon heart.
 - **Workshop cost increased to 800g**: Spec called for this. The Workshop now attracts TINKERER creature type (new) instead of being generic.
 - **UIScene tab toggle**: Right panel switches between Rooms and Traps tabs. Tab switch cancels any active placement mode. Trap panel shows traps organized by category (floor/wall/deployable/special) with crafting queue and research queue displays below.
 - **Trap button interaction**: Left-click queues crafting (if unlocked), right-click enters placement mode from inventory. Locked traps show unlock requirements; clicking initiates research for research-type unlocks.

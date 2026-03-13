@@ -39,8 +39,8 @@ describe('TrapComboSystem', () => {
   });
 
   it('detects frozen_spikes combo when freeze + spike hit same target', () => {
-    const comboEvents: unknown[] = [];
-    emitter.on(TRAP_EVENTS.COMBO_TRIGGERED, (event: unknown) => {
+    const comboEvents: { comboId: string }[] = [];
+    emitter.on(TRAP_EVENTS.COMBO_TRIGGERED, (event: { comboId: string }) => {
       comboEvents.push(event);
     });
 
@@ -64,7 +64,7 @@ describe('TrapComboSystem', () => {
 
     // Should have detected at least the frozen_spikes combo
     const frozenSpikes = comboEvents.find(
-      (e: { comboId: string }) => e.comboId === 'frozen_spikes',
+      (e) => e.comboId === 'frozen_spikes',
     );
     expect(frozenSpikes).toBeDefined();
   });
@@ -117,8 +117,8 @@ describe('TrapComboSystem', () => {
   });
 
   it('does not trigger combo when traps hit different targets', () => {
-    const comboEvents: unknown[] = [];
-    emitter.on(TRAP_EVENTS.COMBO_TRIGGERED, (event: unknown) => {
+    const comboEvents: { comboId: string }[] = [];
+    emitter.on(TRAP_EVENTS.COMBO_TRIGGERED, (event: { comboId: string }) => {
       comboEvents.push(event);
     });
 
@@ -139,7 +139,7 @@ describe('TrapComboSystem', () => {
 
     // frozen_spikes requires same target
     const frozenSpikes = comboEvents.find(
-      (e: { comboId: string }) => e.comboId === 'frozen_spikes',
+      (e) => e.comboId === 'frozen_spikes',
     );
     expect(frozenSpikes).toBeUndefined();
   });

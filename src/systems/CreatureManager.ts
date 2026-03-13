@@ -87,6 +87,8 @@ export class CreatureManager {
   private spawnTimers: Map<string, number>;
   /** Track which creature types we already have spawn timers for */
   private spawnTimerActive: Set<string>;
+  /** Active creature buffs: creatureId → {original stats, expiry time} */
+  private activeBuffs: Map<string, { origAttack: number; origSpeed: number; expiry: number }> = new Map();
 
   constructor(
     dungeonGrid: DungeonGrid,
@@ -105,6 +107,17 @@ export class CreatureManager {
     // Listen for room placement to trigger spawn timers
     this.eventEmitter.on(EVENTS.ROOM_PLACED, (_coord: GridCoord, roomType: RoomType) => {
       this.checkSpawnForRoom(roomType);
+    });
+
+    // Listen for creature buff events (from combo system)
+    this.eventEmitter.on('creature:buff', (data: {
+      position: GridCoord;
+      radius: number;
+      damageMultiplier: number;
+      speedMultiplier: number;
+      duration: number;
+    }) => {
+      this.applyBuff(data.position, data.radius, data.damageMultiplier, data.speedMultiplier, data.duration);
     });
   }
 
@@ -194,14 +207,63 @@ export class CreatureManager {
 
     if (creature.health <= 0) {
       creature.state = CreatureState.DEAD;
-    } else if (creature.health < creature.maxHealth * 0.25) {
-      creature.state = CreatureState.FLEEING;
-      creature.combatTargetId = null;
-      // Pathfind toward heart
-      const heartPos = this.dungeonGrid.getHeartPosition();
-      creature.path = this.dungeonGrid.pathfind(creature.position, heartPos);
-      creature.pathIndex = 0;
-      creature.moveProgress = 0;
+    } else {
+      const def = this.getDefinition(creature.type);
+      const fleeThreshold = def?.fleeThreshold ?? 0.25;
+      if (creature.health < creature.maxHealth * fleeThreshold) {
+        creature.state = CreatureState.FLEEING;
+        creature.combatTargetId = null;
+        // Pathfind toward heart
+        const heartPos = this.dungeonGrid.getHeartPosition();
+        creature.path = this.dungeonGrid.pathfind(creature.position, heartPos);
+        creature.pathIndex = 0;
+        creature.moveProgress = 0;
+      }
+    }
+  }
+
+  /** Apply a temporary buff to creatures near a position */
+  applyBuff(
+    position: GridCoord,
+    radius: number,
+    damageMultiplier: number,
+    speedMultiplier: number,
+    duration: number,
+  ): void {
+    const now = Date.now();
+    const expiry = now + duration * 1000;
+
+    for (const creature of this.creatures) {
+      if (creature.state === CreatureState.DEAD) continue;
+      const dist = Math.abs(creature.position.col - position.col) + Math.abs(creature.position.row - position.row);
+      if (dist > radius) continue;
+
+      // Don't re-buff already buffed creatures
+      if (this.activeBuffs.has(creature.id)) continue;
+
+      this.activeBuffs.set(creature.id, {
+        origAttack: creature.attack,
+        origSpeed: creature.speed,
+        expiry,
+      });
+
+      creature.attack = Math.floor(creature.attack * damageMultiplier);
+      creature.speed = Math.floor(creature.speed * speedMultiplier);
+    }
+  }
+
+  /** Check and expire active buffs — called from update loop */
+  private expireBuffs(): void {
+    const now = Date.now();
+    for (const [creatureId, buff] of this.activeBuffs) {
+      if (now >= buff.expiry) {
+        const creature = this.getCreatureById(creatureId);
+        if (creature) {
+          creature.attack = buff.origAttack;
+          creature.speed = buff.origSpeed;
+        }
+        this.activeBuffs.delete(creatureId);
+      }
     }
   }
 
@@ -304,6 +366,9 @@ export class CreatureManager {
         this.spawnTimers.set(key, newVal);
       }
     }
+
+    // Expire any temporary creature buffs
+    this.expireBuffs();
 
     // Update needs and AI for each creature
     const toRemove: string[] = [];

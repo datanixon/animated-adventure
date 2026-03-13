@@ -66,4 +66,27 @@ describe('CreatureManager', () => {
     grid.placeRoom({ col: 26, row: 24 }, RoomType.LAIR);
     expect(cm.getMaxCreatures()).toBe(2);
   });
+
+  it('Tinkerer flees at 75% HP', () => {
+    const tinkerer = cm.spawnCreature(CreatureType.TINKERER, { col: 24, row: 25 });
+    // Tinkerer has fleeThreshold 0.75. Damage to just below 75% HP.
+    const damageToFleeThreshold = tinkerer.maxHealth - tinkerer.maxHealth * 0.75 + 1;
+    cm.applyDamage(tinkerer.id, damageToFleeThreshold);
+    expect(tinkerer.state).toBe(CreatureState.FLEEING);
+  });
+
+  it('Goblin does NOT flee at 75% HP (only at 25%)', () => {
+    const goblin = cm.spawnCreature(CreatureType.GOBLIN, { col: 24, row: 25 });
+    // Damage to 74% HP — goblin should NOT flee (threshold is 25%)
+    const damage = goblin.maxHealth * 0.26;
+    cm.applyDamage(goblin.id, Math.ceil(damage));
+    expect(goblin.state).not.toBe(CreatureState.FLEEING);
+  });
+
+  it('Ghost creature can be spawned', () => {
+    const ghost = cm.spawnCreature(CreatureType.GHOST, { col: 24, row: 25 });
+    expect(ghost).toBeDefined();
+    expect(ghost.type).toBe(CreatureType.GHOST);
+    expect(cm.getCreatures().length).toBe(1);
+  });
 });

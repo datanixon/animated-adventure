@@ -52,6 +52,7 @@ export enum CreatureType {
   WARLOCK = 'WARLOCK',
   DARK_ELF = 'DARK_ELF',
   TINKERER = 'TINKERER',
+  GHOST = 'GHOST',
 }
 
 /** Hero type identifiers */
@@ -127,8 +128,9 @@ export interface CreatureDefinition {
   type: CreatureType;
   name: string;
   stats: CombatStats;
-  attractedBy: RoomType;
+  attractedBy: RoomType | null;
   salary: number;
+  fleeThreshold: number;
   description: string;
 }
 

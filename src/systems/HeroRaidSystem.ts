@@ -394,6 +394,22 @@ export class HeroRaidSystem {
       }
     }
 
+    // INTERACT traps: greedy heroes (THIEF/ROGUE) are attracted to them (e.g. mimic chest)
+    if (hero.type === HeroType.THIEF || hero.type === HeroType.ROGUE) {
+      for (const trap of traps) {
+        if (trap.state !== TrapState.READY) continue;
+        const def = this.trapManager.getDefinition(trap.definitionId);
+        if (!def || def.triggerType !== 'INTERACT') continue;
+        const dist = manhattanDistance(hero.position, trap.position);
+        if (dist > detectionRange) continue;
+        // Pathfind to the trap instead of the heart
+        hero.path = this.dungeonGrid.pathfind(hero.position, trap.position);
+        hero.pathIndex = 0;
+        hero.moveProgress = 0;
+        return false; // Continue moving toward trap
+      }
+    }
+
     return false;
   }
 

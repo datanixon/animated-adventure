@@ -29,6 +29,7 @@ export type TrapEffectType =
   | 'chain'
   | 'alert'
   | 'attract'
+  | 'vulnerability'
   | 'spawn'
   | 'resourceGain';
 
