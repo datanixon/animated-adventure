@@ -184,4 +184,6 @@ export const EVENTS = {
   PLACEMENT_MODE: 'ui:placementMode',
   PLACEMENT_CANCEL: 'ui:placementCancel',
   TOAST: 'ui:toast',
+  GRID_CHANGED: 'grid:changed',
+  PAUSE_TOGGLE: 'game:pauseToggle',
 } as const;

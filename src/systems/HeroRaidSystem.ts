@@ -95,6 +95,16 @@ export class HeroRaidSystem {
     return this.raidActive;
   }
 
+  /** Load state from save data */
+  loadState(currentWave: number, heartHP: number, raidActive: boolean): void {
+    this.currentWave = currentWave;
+    this.heartHP = heartHP;
+    this.raidActive = raidActive;
+    this.heroes = [];
+    this.warningEmitted = false;
+    this.gameOver = heartHP <= 0;
+  }
+
   /** Spawn a hero at a position */
   spawnHero(type: HeroType, entryPoint: GridCoord, difficultyMult: number): HeroInstance {
     const baseStats = HERO_STATS[type];

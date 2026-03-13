@@ -1,6 +1,6 @@
 import { GridCoord, TileData, TileState, RoomType, TrapType, EVENTS } from '../types';
 import { coordToIndex, isInBounds, getCardinalNeighbors } from '../utils/gridUtils';
-import { findPath } from '../utils/pathfinding';
+import { PathCache } from '../utils/PathCache';
 
 /** Default dungeon dimensions */
 const DEFAULT_WIDTH = 50;
@@ -19,6 +19,7 @@ export class DungeonGrid {
   readonly height: number;
   private tiles: TileData[];
   private eventEmitter: Phaser.Events.EventEmitter;
+  private pathCache: PathCache;
 
   constructor(eventEmitter: Phaser.Events.EventEmitter, width = DEFAULT_WIDTH, height = DEFAULT_HEIGHT) {
     this.width = width;
@@ -27,6 +28,13 @@ export class DungeonGrid {
     this.tiles = [];
 
     this.initializeGrid();
+
+    this.pathCache = new PathCache(
+      () => this.tiles,
+      this.width,
+      this.height,
+      this.eventEmitter,
+    );
   }
 
   private initializeGrid(): void {
@@ -81,6 +89,7 @@ export class DungeonGrid {
     const index = coordToIndex(coord, this.width);
     this.tiles[index] = { ...tile, state: TileState.DUG, explored: true };
     this.eventEmitter.emit(EVENTS.TILE_DUG, coord);
+    this.eventEmitter.emit(EVENTS.GRID_CHANGED);
     return true;
   }
 
@@ -92,6 +101,7 @@ export class DungeonGrid {
     const index = coordToIndex(coord, this.width);
     this.tiles[index] = { ...tile, state: TileState.ROOM, roomType };
     this.eventEmitter.emit(EVENTS.ROOM_PLACED, coord, roomType);
+    this.eventEmitter.emit(EVENTS.GRID_CHANGED);
     return true;
   }
 
@@ -104,6 +114,7 @@ export class DungeonGrid {
     const index = coordToIndex(coord, this.width);
     this.tiles[index] = { ...tile, state: TileState.DUG, roomType: null };
     this.eventEmitter.emit(EVENTS.ROOM_SOLD, coord, oldRoomType);
+    this.eventEmitter.emit(EVENTS.GRID_CHANGED);
     return true;
   }
 
@@ -125,6 +136,11 @@ export class DungeonGrid {
     const index = coordToIndex(coord, this.width);
     this.tiles[index] = { ...tile, trapType };
     return true;
+  }
+
+  /** Load tiles from save data (replaces current grid) */
+  loadTiles(tiles: TileData[]): void {
+    this.tiles = tiles.map((t) => ({ ...t }));
   }
 
   /** Get valid cardinal neighbors for a coordinate */
@@ -160,8 +176,18 @@ export class DungeonGrid {
     return result;
   }
 
-  /** Convenience pathfinding method */
+  /** Convenience pathfinding method — uses cache */
   pathfind(start: GridCoord, end: GridCoord): GridCoord[] {
-    return findPath(this.tiles as TileData[], this.width, this.height, start, end);
+    return this.pathCache.findPath(start, end);
+  }
+
+  /** Process batched path requests — call once per frame from GameScene */
+  processPendingPaths(): void {
+    this.pathCache.processPendingPaths();
+  }
+
+  /** Get path cache reference for direct batched requests */
+  getPathCache(): PathCache {
+    return this.pathCache;
   }
 }

@@ -5,6 +5,8 @@ import { RoomManager } from '../systems/RoomManager';
 import { CreatureManager } from '../systems/CreatureManager';
 import { CombatSystem } from '../systems/CombatSystem';
 import { HeroRaidSystem } from '../systems/HeroRaidSystem';
+import { SoundManager } from '../systems/SoundManager';
+import { SaveManager, SaveData } from '../systems/SaveManager';
 import { TileState, RoomType, ResourceType, CreatureType, EVENTS } from '../types';
 import { TILE_SIZE, pixelToGrid, gridToPixel } from '../utils/gridUtils';
 
@@ -39,6 +41,9 @@ export class GameScene extends Phaser.Scene {
   private creatureManager!: CreatureManager;
   private combatSystem!: CombatSystem;
   private heroRaidSystem!: HeroRaidSystem;
+  private soundManager!: SoundManager;
+  private saveManager!: SaveManager;
+  private paused: boolean = false;
 
   /** Pre-allocated tile sprite pool for rendering */
   private tileSprites: Phaser.GameObjects.Image[] = [];
@@ -84,6 +89,12 @@ export class GameScene extends Phaser.Scene {
     // Wire combat system to creature/hero systems
     this.combatSystem.setSystems(this.creatureManager, this.heroRaidSystem);
 
+    // Initialize sound system
+    this.soundManager = new SoundManager(this, this.eventBus);
+
+    // Initialize save system
+    this.saveManager = new SaveManager(this.eventBus);
+
     // Share with UIScene
     this.registry.set('eventBus', this.eventBus);
     this.registry.set('resourceManager', this.resourceManager);
@@ -91,6 +102,8 @@ export class GameScene extends Phaser.Scene {
     this.registry.set('roomManager', this.roomManager);
     this.registry.set('creatureManager', this.creatureManager);
     this.registry.set('heroRaidSystem', this.heroRaidSystem);
+    this.registry.set('soundManager', this.soundManager);
+    this.registry.set('saveManager', this.saveManager);
 
     // Camera setup
     const worldWidth = this.dungeonGrid.width * TILE_SIZE;
@@ -119,6 +132,22 @@ export class GameScene extends Phaser.Scene {
     // Listen for room sold to update tile sprites
     this.eventBus.on(EVENTS.ROOM_SOLD, (coord: { col: number; row: number }) => {
       this.updateTileSpriteAt(coord.col, coord.row);
+    });
+
+    // Listen for pause toggle
+    this.eventBus.on(EVENTS.PAUSE_TOGGLE, () => {
+      this.paused = !this.paused;
+    });
+
+    // Listen for save/load requests from UI
+    this.eventBus.on('save:request', (slot: number) => {
+      const data = this.createSaveData();
+      this.saveManager.saveToSlot(slot, data);
+    });
+
+    this.eventBus.on('load:request', (slot: number) => {
+      const data = this.saveManager.loadFromSlot(slot);
+      if (data) this.loadSaveData(data);
     });
 
     // Spawn starting imp at heart
@@ -330,18 +359,30 @@ export class GameScene extends Phaser.Scene {
   }
 
   update(time: number, delta: number): void {
-    // ESC cancels placement
-    if (this.escKey?.isDown && this.placementMode) {
-      this.cancelPlacementMode();
+    // ESC toggles pause menu (or cancels placement)
+    if (Phaser.Input.Keyboard.JustDown(this.escKey)) {
+      if (this.placementMode) {
+        this.cancelPlacementMode();
+      } else {
+        this.eventBus.emit(EVENTS.PAUSE_TOGGLE);
+      }
     }
 
     this.updateCamera(delta);
+
+    if (this.paused) return;
+
+    // Process batched pathfinding requests
+    this.dungeonGrid.processPendingPaths();
 
     // Update systems
     this.roomManager.update(time, delta);
     this.creatureManager.update(time, delta);
     this.combatSystem.update(time, delta);
     this.heroRaidSystem.update(time, delta);
+
+    // Auto-save
+    this.saveManager.updateAutoSave(delta, () => this.createSaveData());
 
     // Update creature/hero sprite positions
     this.renderCreatures();
@@ -450,6 +491,55 @@ export class GameScene extends Phaser.Scene {
         this.heroSprites.delete(id);
       }
     }
+  }
+
+  /** Create a SaveData snapshot of current game state */
+  private createSaveData(): SaveData {
+    return this.saveManager.serialize(
+      this.dungeonGrid.getTiles(),
+      this.dungeonGrid.width,
+      this.dungeonGrid.height,
+      this.resourceManager.getAmount(ResourceType.GOLD),
+      this.resourceManager.getAmount(ResourceType.MANA),
+      this.creatureManager.getCreatures(),
+      this.heroRaidSystem.getCurrentWave(),
+      this.heroRaidSystem.getHeartHP(),
+      0, // nextRaidTimer not directly accessible, default
+      this.heroRaidSystem.isRaidActive(),
+    );
+  }
+
+  /** Load a save data snapshot — rebuilds game state */
+  private loadSaveData(data: SaveData): void {
+    // Rebuild dungeon grid
+    this.dungeonGrid = new DungeonGrid(this.eventBus);
+    this.dungeonGrid.loadTiles(data.grid.tiles);
+
+    // Rebuild resources
+    this.resourceManager.setAmount(ResourceType.GOLD, data.resources.gold);
+    this.resourceManager.setAmount(ResourceType.MANA, data.resources.mana);
+
+    // Rebuild creatures
+    this.creatureManager.loadCreatures(data.creatures);
+
+    // Rebuild raid state
+    this.heroRaidSystem.loadState(data.raid.currentWave, data.raid.heartHP, data.raid.raidActive);
+
+    // Rebuild tile sprites
+    for (const sprite of this.tileSprites) sprite.destroy();
+    this.tileSprites = [];
+    this.createTileSprites();
+
+    // Clear creature/hero sprites (will be recreated in render)
+    for (const [, sprite] of this.creatureSprites) sprite.destroy();
+    this.creatureSprites.clear();
+    for (const [, sprite] of this.heroSprites) sprite.destroy();
+    this.heroSprites.clear();
+
+    // Re-share updated systems
+    this.registry.set('dungeonGrid', this.dungeonGrid);
+
+    this.eventBus.emit(EVENTS.TOAST, 'Game loaded!');
   }
 
   private updateCamera(delta: number): void {

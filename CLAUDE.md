@@ -30,6 +30,8 @@ Browser-based dungeon management sim inspired by Dungeon Keeper, built with Phas
 - `npm run lint` — run ESLint
 - `npm run format` — run Prettier
 - `npm run typecheck` — run tsc --noEmit
+- `npm run test` — run Vitest test suite
+- `npm run test:watch` — run Vitest in watch mode
 
 ## Code Conventions
 
@@ -81,7 +83,7 @@ Needs: hunger +1/s, tiredness +0.5/s. Thresholds at 60. Happiness drops without 
 - Only traverses DUG, ROOM, and DUNGEON_HEART tiles
 - Grid utilities in `/src/utils/gridUtils.ts`: coordinate conversion, bounds checking, neighbor calculation
 - DungeonGrid provides convenience `pathfind(start, end)` method
-- TODO: Cache paths when grid hasn't changed — invalidate cache on dig/build events
+- **PathCache** (`src/utils/PathCache.ts`): Wraps A* with cache layer and request batching. Cache key: `"startCol,startRow-endCol,endRow"`. Full cache invalidation on GRID_CHANGED events. Batched async `requestPath()` processes up to 5 paths per frame to prevent frame spikes.
 
 ## State Management
 
@@ -91,7 +93,7 @@ Needs: hunger +1/s, tiredness +0.5/s. Thresholds at 60. Happiness drops without 
 - Event constants defined in `src/types/index.ts` as `EVENTS` object
 - UI subscribes to events from systems — never polls
 - Event bus is shared via `scene.registry` between GameScene and UIScene
-- Systems also shared via registry: `resourceManager`, `dungeonGrid`, `roomManager`, `creatureManager`, `heroRaidSystem`
+- Systems also shared via registry: `resourceManager`, `dungeonGrid`, `roomManager`, `creatureManager`, `heroRaidSystem`, `soundManager`, `saveManager`
 
 ## Performance Rules
 
@@ -136,11 +138,20 @@ Needs: hunger +1/s, tiredness +0.5/s. Thresholds at 60. Happiness drops without 
 - **Starting resources**: 500 gold, 100 mana. These are initial balance values subject to tuning.
 - **Mining reward**: Digging a tile earns 10 gold. Subject to balance tuning.
 - **Room placement**: Multi-tile rooms place their full `minSize` footprint from the origin tile. All tiles must be DUG state.
-- **No save/load**: Game state is ephemeral — refreshing loses all progress. Save/load is a future feature.
-- **No sound**: Audio keys are defined but no audio files are loaded or played yet.
-- **No Vitest config**: Test runner is listed in the strategy but not yet set up in package.json. Will need `vitest` as a dev dependency and a test script.
+- **Save/Load**: SaveManager serializes game state to localStorage with 3 save slots. Auto-save every 60s to slot 0. Pause menu (ESC) provides Save/Load/Quit options.
+- **Sound**: SoundManager wraps Phaser audio with event-driven sound effects. No-op when audio files aren't loaded. Mute toggle in UIScene. Drop audio files into public/assets/audio/ and load in BootScene.
+- **Tests**: Vitest configured with 47 tests across 6 test files covering DungeonGrid, pathfinding, ResourceManager, CreatureManager, CombatSystem, and SaveManager.
 - **Phaser physics**: Arcade physics is enabled in config but not currently used. It's there for future creature/hero movement if needed.
 - **Single-player only**: No multiplayer or networking considerations.
+
+## Current State
+
+All core gameplay systems are implemented and functional:
+- **Grid & Rooms**: 50x50 grid with 8 room types, multi-tile placement, sell for 50% refund
+- **Creature AI**: 8-state AI with needs system, XP/leveling, payday, spawn timers
+- **Combat**: Auto-detection, 1v1 pairings, damage formula with defense diminishing returns
+- **Hero Raids**: Wave timer, pathfinding heroes, dungeon heart HP, wave scaling
+- **Infrastructure**: A* path caching with request batching, event-driven sound system, save/load with localStorage and pause menu, 47 Vitest unit tests
 
 ## Implementation Decisions
 
@@ -158,3 +169,9 @@ Needs: hunger +1/s, tiredness +0.5/s. Thresholds at 60. Happiness drops without 
 - **XP thresholds are exponential**: 0, 100, 250, 500, 1000, 2000, 3500, 5500, 8000, 11000. Leveling gives +10% HP, +5% attack, +5% defense. Max level 10.
 - **Creature sprite tinting by state**: Green for eating, grey for sleeping, red for fighting. Simple visual feedback without needing animation sprites.
 - **Toast system for notifications**: Wave warnings, raid results, and game over use a centered toast that auto-dismisses after 3 seconds.
+- **Path cache invalidation is full-clear**: On any grid change, the entire path cache is cleared. Simple and correct — partial invalidation would be complex and error-prone for the current grid size.
+- **Sound system is data-driven**: EVENT_SOUND_MAP maps game events to audio keys. Adding sounds requires only loading the audio file — no code changes to SoundManager.
+- **Save format versioned**: SaveData includes a `version` field. Incompatible versions are rejected on load. Keeps saves forward-compatible as the format evolves.
+- **Auto-save to slot 0**: Slot 0 is the auto-save slot, updated every 60 seconds during gameplay. Slots 1-2 are for manual saves.
+- **Pause menu uses ESC toggle**: ESC key opens/closes the pause menu. When paused, all system updates are skipped but camera movement still works. If in placement mode, first ESC cancels placement, second opens pause menu.
+- **Tests mock Phaser.Events.EventEmitter**: A minimal MockEventEmitter implements on/emit/off, cast as Phaser's type. This avoids importing Phaser in test environment while maintaining type safety.

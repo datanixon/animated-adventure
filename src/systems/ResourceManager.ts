@@ -48,6 +48,11 @@ export class ResourceManager {
     return this.getAmount(type) >= amount;
   }
 
+  /** Set resource amount directly (for save/load) */
+  setAmount(type: ResourceType, amount: number): void {
+    this.resources.set(type, amount);
+  }
+
   // TODO: Add resource generation rates from rooms
   // TODO: Add creature salary deductions on a timer
 }

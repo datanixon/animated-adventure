@@ -224,6 +224,51 @@ export class CreatureManager {
     }
   }
 
+  /** Load creatures from save data (replaces current creatures) */
+  loadCreatures(serialized: Array<{
+    id: string;
+    type: string;
+    state: string;
+    position: { col: number; row: number };
+    health: number;
+    maxHealth: number;
+    attack: number;
+    defense: number;
+    speed: number;
+    hunger: number;
+    tiredness: number;
+    happiness: number;
+    payOwed: number;
+    xp: number;
+    level: number;
+    assignedRoom: string | null;
+  }>): void {
+    this.creatures = serialized.map((c) => ({
+      id: c.id,
+      type: c.type as CreatureType,
+      state: c.state as CreatureState,
+      position: { col: c.position.col, row: c.position.row },
+      health: c.health,
+      maxHealth: c.maxHealth,
+      attack: c.attack,
+      defense: c.defense,
+      speed: c.speed,
+      hunger: c.hunger,
+      tiredness: c.tiredness,
+      happiness: c.happiness,
+      payOwed: c.payOwed,
+      xp: c.xp,
+      level: c.level,
+      path: [],
+      pathIndex: 0,
+      moveProgress: 0,
+      stateTimer: 2000,
+      needsCheckTimer: 0,
+      combatTargetId: null,
+      assignedRoom: c.assignedRoom as RoomType | null,
+    }));
+  }
+
   /** Displace all creatures that are working in a specific room type at a specific coord */
   displaceFromRoom(coord: GridCoord): void {
     for (const creature of this.creatures) {
